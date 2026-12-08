@@ -394,152 +394,195 @@ public struct SettingsView: View {
     // MARK: - Tab 3: Integrations
 
     private var integrationsTabContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            settingsGroup(isZh ? "实时数据源（只读）" : "Live Sources (Read-Only)") {
-                diagnosticRow(
-                    title: isZh ? "核心引擎 CLI" : "Core Engine CLI",
-                    detail: diagnostics.cliCommandSummary(in: lang),
-                    active: diagnostics.cliDetected
-                )
+        let snippet = IntegrationDiagnostics.snippet(
+            for: selectedClient,
+            resolvedCommand: resolvedCommand,
+            language: lang
+        )
+        return VStack(alignment: .leading, spacing: 16) {
+            liveSourcesGroup
+            mcpSetupGroup(snippet: snippet)
+        }
+    }
 
-                groupDivider
+    private var liveSourcesGroup: some View {
+        settingsGroup(isZh ? "实时数据源（只读）" : "Live Sources (Read-Only)") {
+            diagnosticRow(
+                title: isZh ? "核心引擎 CLI" : "Core Engine CLI",
+                detail: diagnostics.cliCommandSummary(in: lang),
+                active: diagnostics.cliDetected
+            )
 
-                diagnosticRow(
-                    title: isZh ? "T3 Code 状态投影" : "T3 Code Projection",
-                    detail: diagnostics.t3SummaryText(in: lang),
-                    active: diagnostics.t3SqliteDetected
-                )
+            groupDivider
 
-                groupDivider
+            diagnosticRow(
+                title: isZh ? "T3 Code 状态投影" : "T3 Code Projection",
+                detail: diagnostics.t3SummaryText(in: lang),
+                active: diagnostics.t3SqliteDetected
+            )
 
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(isZh ? "实时快照订阅" : "Snapshot Feed")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(DesignTokens.inkPrimary)
-                        Text(UiStrings.activeFeedSummary(
-                            active: store.visibleTasks.count,
-                            attention: store.attentionCount,
-                            lang
-                        ))
-                            .font(.system(size: 11.5).monospacedDigit())
-                            .foregroundStyle(DesignTokens.inkSecondary)
-                    }
+            groupDivider
 
-                    Spacer()
+            snapshotFeedRow
+        }
+    }
 
-                    Button(isZh ? "刷新状态" : "Refresh") {
-                        onRefreshDiagnostics()
-                    }
-                    .controlSize(.small)
-                }
+    private var snapshotFeedRow: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(isZh ? "实时快照订阅" : "Snapshot Feed")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(DesignTokens.inkPrimary)
+                Text(UiStrings.activeFeedSummary(
+                    active: store.visibleTasks.count,
+                    attention: store.attentionCount,
+                    lang
+                ))
+                    .font(.system(size: 11.5).monospacedDigit())
+                    .foregroundStyle(DesignTokens.inkSecondary)
             }
 
-            let snippet = IntegrationDiagnostics.snippet(for: selectedClient, resolvedCommand: resolvedCommand, language: lang)
+            Spacer()
 
-            settingsGroup(isZh ? "接入任意 MCP 智能体" : "Connect Any MCP Agent") {
-                HStack(alignment: .center, spacing: 10) {
-                    Text(snippet.instruction)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(DesignTokens.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+            Button(isZh ? "刷新状态" : "Refresh") {
+                onRefreshDiagnostics()
+            }
+            .controlSize(.small)
+        }
+    }
 
-                    Spacer(minLength: 8)
+    private func mcpSetupGroup(snippet: McpConfigSnippet) -> some View {
+        settingsGroup(isZh ? "接入任意 MCP 智能体" : "Connect Any MCP Agent") {
+            mcpClientPickerRow(instruction: snippet.instruction)
+            mcpSnippetCard(snippet: snippet)
+        }
+    }
 
-                    HStack(spacing: 2) {
-                        ForEach(McpClientTarget.allCases) { target in
-                            Button {
-                                selectedClient = target
-                            } label: {
-                                Text(target.shortLabel)
-                                    .font(.system(size: 11, weight: selectedClient == target ? .semibold : .medium))
-                                    .foregroundStyle(selectedClient == target ? DesignTokens.inkPrimary : DesignTokens.inkSecondary)
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                            .fill(selectedClient == target ? Color.white.opacity(0.12) : Color.clear)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(2)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Color.black.opacity(0.55))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
-                    )
+    private func mcpClientPickerRow(instruction: String) -> some View {
+        let containerFill = Color.black.opacity(0.55)
+        let containerBorder = Color.white.opacity(0.10)
+        return HStack(alignment: .center, spacing: 10) {
+            Text(instruction)
+                .font(.system(size: 11.5))
+                .foregroundStyle(DesignTokens.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 2) {
+                ForEach(McpClientTarget.allCases) { target in
+                    mcpClientButton(for: target)
                 }
+            }
+            .padding(2)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(containerFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(containerBorder, lineWidth: 1)
+            )
+        }
+    }
 
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text(snippet.title)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(DesignTokens.inkSecondary)
-                        Spacer()
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(snippet.code, forType: .string)
-                            let copiedTarget = selectedClient
-                            copiedClient = copiedTarget
-                            Task { @MainActor in
-                                try? await Task.sleep(for: .seconds(1.5))
-                                if copiedClient == copiedTarget {
-                                    copiedClient = nil
-                                }
-                            }
-                        } label: {
-                            Text(copiedClient == selectedClient
-                                ? (isZh ? "✓ 已复制" : "✓ Copied")
-                                : (isZh ? "复制" : "Copy"))
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(copiedClient == selectedClient ? DesignTokens.accentDone : DesignTokens.inkPrimary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 3)
-                                .background(
-                                    Capsule(style: .continuous)
-                                        .fill(Color.white.opacity(0.10))
-                                )
-                                .overlay(
-                                    Capsule(style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.white.opacity(0.03))
-
-                    Rectangle()
-                        .fill(Color.white.opacity(0.07))
-                        .frame(height: 1)
-
-                    Text(snippet.code)
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(DesignTokens.inkPrimary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+    private func mcpClientButton(for target: McpClientTarget) -> some View {
+        let isSelected = selectedClient == target
+        let textColor = isSelected ? DesignTokens.inkPrimary : DesignTokens.inkSecondary
+        let pillFill = isSelected ? Color.white.opacity(0.12) : Color.clear
+        return Button {
+            selectedClient = target
+        } label: {
+            Text(target.shortLabel)
+                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(textColor)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
                 .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.black.opacity(0.62))
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(pillFill)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func mcpSnippetCard(snippet: McpConfigSnippet) -> some View {
+        let headerBg = Color.white.opacity(0.03)
+        let dividerFill = Color.white.opacity(0.07)
+        let cardFill = Color.black.opacity(0.62)
+        let cardBorder = Color.white.opacity(0.11)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(snippet.title)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(DesignTokens.inkSecondary)
+                Spacer()
+                mcpCopyButton(snippet: snippet)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(headerBg)
+
+            Rectangle()
+                .fill(dividerFill)
+                .frame(height: 1)
+
+            Text(snippet.code)
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(DesignTokens.inkPrimary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(cardFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(cardBorder, lineWidth: 1)
+        )
+    }
+
+    private func mcpCopyButton(snippet: McpConfigSnippet) -> some View {
+        let isCopied = copiedClient == selectedClient
+        let labelText = isCopied
+            ? (isZh ? "✓ 已复制" : "✓ Copied")
+            : (isZh ? "复制" : "Copy")
+        let labelColor = isCopied ? DesignTokens.accentDone : DesignTokens.inkPrimary
+        let capsuleFill = Color.white.opacity(0.10)
+        let capsuleBorder = Color.white.opacity(0.16)
+        return Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(snippet.code, forType: .string)
+            let copiedTarget = selectedClient
+            copiedClient = copiedTarget
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                if copiedClient == copiedTarget {
+                    copiedClient = nil
+                }
+            }
+        } label: {
+            Text(labelText)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(labelColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(capsuleFill)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.11), lineWidth: 1)
+                    Capsule(style: .continuous)
+                        .strokeBorder(capsuleBorder, lineWidth: 1)
                 )
-            }
         }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Helpers
