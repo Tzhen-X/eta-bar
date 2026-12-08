@@ -1,0 +1,178 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-core:
+    name: Verify Core & Open-Source Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Verify release tag matches package versions
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const tag = process.env.GITHUB_REF_NAME || "";
+            const tagVer = tag.replace(/^v/, "");
+            const pkgVer = JSON.parse(fs.readFileSync("core/package.json", "utf8")).version;
+            const plist = fs.readFileSync("macos/Resources/Info.plist", "utf8");
+            const plistMatch = plist.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/);
+            const plistVer = plistMatch ? plistMatch[1].trim() : "";
+            const csproj = fs.readFileSync("windows/src/EtaBar.App/EtaBar.App.csproj", "utf8");
+            const csprojMatch = csproj.match(/<Version>([^<]+)<\/Version>/);
+            const csprojVer = csprojMatch ? csprojMatch[1].trim() : "";
+            if (!tagVer || pkgVer !== tagVer || plistVer !== tagVer || csprojVer !== tagVer) {
+              console.error("Version mismatch:", { tag, tagVer, pkgVer, plistVer, csprojVer });
+              process.exit(1);
+            }
+            console.log("Verified consistent version:", tagVer);
+          '
+      - name: Run core tests
+        working-directory: core
+        run: npm test
+
+  package-macos:
+    name: Package macOS DMG
+    needs: verify-core
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Run macOS Swift tests
+        working-directory: macos
+        run: swift test
+      - name: Build .dmg & SHA-256
+        run: bash macos/scripts/package-dmg.sh --output-dir release-assets --arch arm64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-dmg
+          path: release-assets/*
+          if-no-files-found: error
+
+  package-windows:
+    name: Package Windows Portable ZIP
+    needs: verify-core
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "8.0.x"
+      - name: Run Windows tests
+        run: dotnet test windows/EtaBar.sln -c Release
+      - name: Build portable ZIP & SHA-256
+        shell: pwsh
+        run: pwsh -File windows/scripts/package-windows.ps1 -OutputDir release-assets -Runtime win-x64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-zip
+          path: release-assets/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [package-macos, package-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: macos-dmg
+          path: release-assets/macos
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-zip
+          path: release-assets/windows
+      - name: Verify expected release assets & create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob dotglob
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          MAC_DMG="release-assets/macos/eta-bar-${TAG_VER}-macos-arm64.dmg"
+          MAC_SHA="${MAC_DMG}.sha256"
+          WIN_ZIP="release-assets/windows/eta-bar-${TAG_VER}-win-x64.zip"
+          WIN_SHA="${WIN_ZIP}.sha256"
+
+          mac_entries=(release-assets/macos/*)
+          win_entries=(release-assets/windows/*)
+          if [[ ${#mac_entries[@]} -ne 2 || ${#win_entries[@]} -ne 2 ]]; then
+            echo "Unexpected artifact count in release-assets/" >&2
+            ls -la release-assets/macos release-assets/windows >&2 || true
+            exit 1
+          fi
+
+          for f in "$MAC_DMG" "$MAC_SHA" "$WIN_ZIP" "$WIN_SHA"; do
+            if [[ ! -f "$f" || -L "$f" || ! -s "$f" ]]; then
+              echo "Missing, symlinked, or empty expected release artifact: $f" >&2
+              exit 1
+            fi
+          done
+
+          verify_sidecar() {
+            local asset_path="$1"
+            local sidecar_path="$2"
+            local expected_name
+            expected_name="$(basename "$asset_path")"
+
+            local -a lines=()
+            local raw_line
+            while IFS= read -r raw_line || [[ -n "$raw_line" ]]; do
+              raw_line="${raw_line%$'\r'}"
+              [[ -z "${raw_line//[[:space:]]/}" ]] && continue
+              lines+=("$raw_line")
+            done < "$sidecar_path"
+
+            if [[ ${#lines[@]} -ne 1 ]]; then
+              echo "Checksum sidecar must contain exactly 1 record: $sidecar_path" >&2
+              return 1
+            fi
+
+            local record="${lines[0]}"
+            if [[ ! "$record" =~ ^([0-9a-fA-F]{64})[[:space:]](\*|[[:space:]])(.+)$ ]]; then
+              echo "Malformed checksum record in $sidecar_path" >&2
+              return 1
+            fi
+
+            local expected_hash
+            expected_hash="$(printf '%s' "${BASH_REMATCH[1]}" | tr '[:upper:]' '[:lower:]')"
+            local recorded_name="${BASH_REMATCH[3]}"
+            if [[ "$recorded_name" != "$expected_name" ]]; then
+              echo "Checksum sidecar filename mismatch in $sidecar_path: expected '$expected_name', got '$recorded_name'" >&2
+              return 1
+            fi
+
+            local actual_output
+            actual_output="$(sha256sum "$asset_path")"
+            local actual_hash
+            actual_hash="$(printf '%s' "${actual_output%% *}" | tr '[:upper:]' '[:lower:]')"
+            if [[ "$actual_hash" != "$expected_hash" ]]; then
+              echo "SHA-256 digest mismatch for $asset_path: expected $expected_hash, got $actual_hash" >&2
+              return 1
+            fi
+          }
+
+          verify_sidecar "$MAC_DMG" "$MAC_SHA"
+          verify_sidecar "$WIN_ZIP" "$WIN_SHA"
+
+          gh release create "$GITHUB_REF_NAME" \
+            "$MAC_DMG" "$MAC_SHA" "$WIN_ZIP" "$WIN_SHA" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "eta-bar $GITHUB_REF_NAME" \
+            --generate-notes

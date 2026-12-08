@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: Core (Node.js)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Run core tests & open-source hygiene checks
+        working-directory: core
+        run: npm test
+
+  macos:
+    name: macOS (SwiftUI App)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Run macOS Swift tests
+        working-directory: macos
+        run: swift test
+      - name: Build eta-bar.app bundle
+        run: |
+          bash macos/scripts/build-app.sh --output-dir macos/dist
+          codesign --verify --deep --strict macos/dist/eta-bar.app
+          test -f macos/dist/eta-bar.app/Contents/Resources/core/src/cli.mjs
+
+  windows:
+    name: Windows (WPF .NET 8)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "8.0.x"
+      - name: Run core tests on Windows
+        working-directory: core
+        run: npm test
+      - name: Build Windows solution (Release)
+        run: dotnet build windows/EtaBar.sln -c Release
+      - name: Run Windows tests
+        run: dotnet test windows/EtaBar.sln -c Release --no-build

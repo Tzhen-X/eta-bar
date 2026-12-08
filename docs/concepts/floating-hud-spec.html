@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>eta-bar · Urgency-First Floating HUD & Single-Action Read Sync</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif);
+    color: var(--foreground, #f1f5f9);
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .tnum { font-variant-numeric: tabular-nums; }
+
+  .shell {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  /* Controls */
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 11px;
+    background: var(--card, rgba(255,255,255,0.04));
+    border: 1px solid var(--border, rgba(255,255,255,0.10));
+    border-radius: var(--radius, 10px);
+  }
+
+  .btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .btn {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted-foreground, #94a3b8);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 5px 9px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease;
+  }
+
+  .btn:hover {
+    color: var(--foreground, #f8fafc);
+    background: var(--secondary, rgba(255,255,255,0.06));
+  }
+
+  .btn.active {
+    background: #2f7cf6;
+    color: #ffffff;
+  }
+
+  .drag-hint {
+    font-size: 11px;
+    color: var(--muted-foreground, #94a3b8);
+  }
+
+  /* Simulated desktop stage */
+  .desktop {
+    position: relative;
+    width: 100%;
+    height: 432px;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    background:
+      radial-gradient(95% 85% at 18% 14%, rgba(56, 98, 168, 0.42), transparent 60%),
+      radial-gradient(85% 75% at 86% 78%, rgba(35, 58, 98, 0.48), transparent 62%),
+      linear-gradient(155deg, #1b273c 0%, #101724 55%, #0c111b 100%);
+    user-select: none;
+  }
+
+  /* Menu bar */
+  .menubar {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    height: 26px;
+    padding: 0 14px;
+    background: rgba(0, 0, 0, 0.30);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 500;
+    color: rgba(248, 250, 252, 0.82);
+  }
+
+  .mb-group { display: flex; align-items: center; gap: 12px; }
+
+  .mb-eta-icon {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10px;
+    color: rgba(248, 250, 252, 0.82);
+    padding: 1px 7px;
+    border-radius: 4px;
+    background: rgba(255,255,255,0.08);
+    cursor: pointer;
+  }
+
+  .mb-eta-icon:hover { background: rgba(255,255,255,0.16); }
+
+  .mb-red-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #ff453a;
+  }
+
+  /* Simulated Coding Workspace Window on left */
+  .workspace-win {
+    position: absolute;
+    left: 16px;
+    top: 40px;
+    width: 396px;
+    height: 374px;
+    border-radius: 11px;
+    background: #11151d;
+    border: 1px solid rgba(255,255,255,0.09);
+    box-shadow: 0 22px 44px rgba(0,0,0,0.45);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .ws-bar {
+    height: 30px;
+    padding: 0 12px;
+    background: #161b25;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: #94a3b8;
+  }
+
+  .ws-dots { display: flex; gap: 6px; }
+  .ws-dots span { width: 8px; height: 8px; border-radius: 50%; opacity: 0.72; }
+
+  .ws-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .ws-heading {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #e2e8f0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .ws-sub {
+    font-size: 10.5px;
+    color: #94a3b8;
+    line-height: 1.45;
+  }
+
+  .host-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .host-btn {
+    appearance: none;
+    width: 100%;
+    text-align: left;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 8px;
+    padding: 8px 10px;
+    color: #f1f5f9;
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    transition: background 140ms ease, border-color 140ms ease, opacity 140ms ease;
+  }
+
+  .host-btn:hover:not(:disabled) {
+    background: rgba(255,255,255,0.09);
+    border-color: rgba(255,255,255,0.20);
+  }
+
+  .host-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .host-tag {
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 99px;
+    white-space: nowrap;
+  }
+
+  .tag-amber { background: rgba(245,165,36,0.16); color: #f5a524; }
+  .tag-green { background: rgba(52,211,153,0.14); color: #34d399; }
+  .tag-done { background: rgba(148,163,184,0.14); color: #94a3b8; }
+
+  .ws-log {
+    margin-top: auto;
+    border-top: 1px solid rgba(255,255,255,0.07);
+    padding-top: 8px;
+    font-size: 10.5px;
+    color: #94a3b8;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .reset-link {
+    appearance: none;
+    border: 1px solid rgba(255,255,255,0.14);
+    background: transparent;
+    color: #cbd5e1;
+    font: inherit;
+    font-size: 10.5px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+
+  .reset-link:hover { background: rgba(255,255,255,0.08); }
+
+  /* ===================================================
+     DRAGGABLE FLOATING CERAMIC HUD
+     =================================================== */
+  .hud-wrap {
+    position: absolute;
+    z-index: 10;
+    left: 426px;
+    top: 40px;
+    width: 274px;
+    transition: opacity 200ms ease, width 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .hud-wrap.dragging { transition: none; }
+  .hud-wrap.is-compact { width: 266px; }
+  .hud-wrap.is-idle-pill { width: 112px; opacity: 0.56; }
+  .hud-wrap.is-idle-pill:hover { opacity: 1; }
+  .hud-wrap.is-hidden { opacity: 0; pointer-events: none; }
+
+  /* Top-right macOS System Red Attention Badge */
+  .red-badge {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    z-index: 20;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 99px;
+    background: #ff453a;
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid #131c2e;
+    box-shadow: 0 3px 10px rgba(255, 69, 58, 0.45);
+    pointer-events: none;
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+  }
+
+  .red-badge.hidden {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+
+  .hud-card {
+    background: rgba(7, 8, 10, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    border-radius: 15px;
+    box-shadow: 0 18px 40px rgba(0,0,0,0.58);
+    color: #f8fafc;
+    overflow: hidden;
+    cursor: grab;
+  }
+
+  .hud-wrap.dragging .hud-card { cursor: grabbing; }
+
+  .hud-grab-bar {
+    height: 22px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+  }
+
+  .grab-pill {
+    width: 30px;
+    height: 3.5px;
+    border-radius: 99px;
+    background: rgba(255,255,255,0.22);
+  }
+
+  .collapse-btn {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: #94a3b8;
+    font-size: 13px;
+    line-height: 1;
+    padding: 2px 5px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+
+  .collapse-btn:hover { color: #f8fafc; background: rgba(255,255,255,0.10); }
+
+  .hud-content {
+    padding: 0 11px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .approval-box {
+    background: linear-gradient(135deg, rgba(245, 165, 36, 0.11), rgba(6, 7, 8, 0.96) 65%);
+    border: 1px solid rgba(245, 165, 36, 0.72);
+    border-radius: 11px;
+    padding: 7px 9px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .dot-blue { background: #2f7cf6; }
+  .dot-amber { background: #f5a524; box-shadow: 0 0 7px rgba(245,165,36,0.72); }
+  .dot-green { background: #34d399; }
+
+  .open-btn {
+    appearance: none;
+    background: rgba(255,255,255,0.12);
+    border: 1px solid rgba(255,255,255,0.18);
+    color: #ffffff;
+    font: inherit;
+    font-size: 10.5px;
+    font-weight: 500;
+    padding: 3px 9px;
+    border-radius: 99px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .task-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .row-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+
+  .task-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #f8fafc;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .task-eta {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #f8fafc;
+    white-space: nowrap;
+  }
+
+  .task-sub {
+    padding-left: 14px;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 10.5px;
+    color: #94a3b8;
+  }
+
+  .bar-pad { padding-left: 14px; }
+
+  .bar-track {
+    position: relative;
+    height: 4.5px;
+    background: rgba(255,255,255,0.13);
+    border-radius: 99px;
+    overflow: visible;
+  }
+
+  .bar-fill {
+    height: 100%;
+    background: #2f7cf6;
+    border-radius: 99px;
+  }
+
+  .bar-fill.stalled {
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(245,165,36,0.78) 0 4px,
+      rgba(245,165,36,0.22) 4px 8px
+    );
+  }
+
+  .bar-fill.waiting {
+    background: #f5a524;
+  }
+
+  .bar-fill.done {
+    background: #34d399;
+  }
+
+  .peak-tick {
+    position: absolute;
+    top: -3px;
+    width: 1.5px;
+    height: 10.5px;
+    background: rgba(226, 232, 240, 0.72);
+    border-radius: 1px;
+  }
+
+  .subs {
+    padding-left: 14px;
+    margin-top: 2px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .sub-row {
+    display: grid;
+    grid-template-columns: 10px 66px 1fr 26px;
+    align-items: center;
+    gap: 5px;
+    font-size: 10.5px;
+    color: #cbd5e1;
+  }
+
+  .sub-branch { color: rgba(255,255,255,0.24); font-size: 10px; line-height: 1; }
+
+  .sub-track {
+    height: 3px;
+    background: rgba(255,255,255,0.12);
+    border-radius: 99px;
+    overflow: hidden;
+  }
+
+  .sub-fill { height: 100%; background: #5395ff; border-radius: 99px; }
+
+  .divider { height: 1px; background: rgba(255,255,255,0.09); }
+
+  .done-box {
+    background: rgba(6, 7, 8, 0.96);
+    border: 1px solid rgba(52, 211, 153, 0.45);
+    border-radius: 10px;
+    padding: 6px 9px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10.5px;
+  }
+
+  /* Compact floating pill view */
+  .compact-pill {
+    display: none;
+    padding: 9px 12px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .hud-wrap.is-compact .hud-grab-bar,
+  .hud-wrap.is-compact .hud-content { display: none; }
+  .hud-wrap.is-compact .compact-pill { display: flex; }
+
+  .compact-mid {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .badge-more {
+    font-size: 10px;
+    font-weight: 600;
+    color: #94a3b8;
+    background: rgba(255,255,255,0.10);
+    padding: 1px 6px;
+    border-radius: 99px;
+  }
+
+  .idle-pill {
+    display: none;
+    padding: 6px 10px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: 11px;
+    color: #94a3b8;
+  }
+
+  .hud-wrap.is-idle-pill .hud-grab-bar,
+  .hud-wrap.is-idle-pill .hud-content { display: none; }
+  .hud-wrap.is-idle-pill .idle-pill { display: flex; }
+
+  .hidden-tip {
+    position: absolute;
+    right: 26px;
+    top: 192px;
+    width: 240px;
+    text-align: center;
+    font-size: 11.5px;
+    color: rgba(226, 232, 240, 0.62);
+    display: none;
+  }
+
+  .hidden-tip.show { display: block; }
+
+  .footer-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 11px;
+    background: var(--card, rgba(255,255,255,0.03));
+    border: 1px solid var(--border, rgba(255,255,255,0.10));
+    border-radius: var(--radius, 10px);
+    font-size: 11px;
+    color: var(--muted-foreground, #94a3b8);
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="controls">
+    <div class="btn-row" role="tablist" aria-label="Floating HUD state">
+      <button class="btn active" data-state="compact">折叠胶囊（紧迫度优先）</button>
+      <button class="btn" data-state="expanded">展开悬浮窗</button>
+      <button class="btn" data-state="idle-pill">空闲微胶囊</button>
+      <button class="btn" data-state="idle-hide">空闲自动隐藏</button>
+    </div>
+    <span class="drag-hint">按住右侧黑曜悬浮窗可拖拽 · 点左侧主界面按钮验证零二次消红点</span>
+  </div>
+
+  <div class="desktop" id="desktop">
+    <div class="menubar">
+      <div class="mb-group">
+        <strong>Workspace</strong>
+        <span>File</span>
+        <span>Edit</span>
+        <span>View</span>
+      </div>
+      <div class="mb-group">
+        <span class="mb-eta-icon" id="menuBarToggle">
+          <span class="mb-red-dot" id="mbRedDot"></span>
+          <span id="mbLabel">eta · 3</span>
+        </span>
+        <span class="tnum">10:42</span>
+      </div>
+    </div>
+
+    <!-- Left Workspace: simulate single-action read/resolve sync -->
+    <div class="workspace-win">
+      <div class="ws-bar">
+        <div class="ws-dots">
+          <span style="background:#ef4444"></span>
+          <span style="background:#f59e0b"></span>
+          <span style="background:#22c55e"></span>
+        </div>
+        <span>Host Workspace · 单次动作全局消红点模拟</span>
+        <span style="width:28px"></span>
+      </div>
+      <div class="ws-body">
+        <div class="ws-heading">
+          <span>在主界面执行真实动作（无需再点悬浮窗）</span>
+        </div>
+        <div class="ws-sub">
+          折叠胶囊严格按 <strong>等待审批 → 停滞 → 异常 → 正常推进 → 未读完成</strong> 选出最急任务。下面每点一次，右侧红点与折叠代表任务会实时同步变化：
+        </div>
+        <div class="host-actions">
+          <button class="host-btn" id="actApprove">
+            <span>① 在主界面批准 <strong>fix-sqlite-lock</strong></span>
+            <span class="host-tag tag-amber" id="tagApprove">待审批 · P1</span>
+          </button>
+          <button class="host-btn" id="actUnstall">
+            <span>② 在主界面恢复 <strong>run-e2e-suite</strong></span>
+            <span class="host-tag tag-amber" id="tagUnstall">停滞 4m · P2</span>
+          </button>
+          <button class="host-btn" id="actReadDone">
+            <span>③ 在主界面打开看过 <strong>lint-api</strong>（写 lastVisitedAt）</span>
+            <span class="host-tag tag-green" id="tagDone">未读完成 · P5</span>
+          </button>
+        </div>
+        <div class="ws-log">
+          <span id="syncStatus">当前折叠代表：fix-sqlite-lock（最急待审批）</span>
+          <button class="reset-link" id="resetBtn">重置演示</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="hidden-tip" id="hiddenTip">
+      无活跃与未读任务时自动隐藏<br/>新任务启动时在原坐标自动浮现
+    </div>
+
+    <!-- Draggable Obsidian Ceramic Floating HUD -->
+    <div class="hud-wrap is-compact" id="hudWrap">
+      <span class="red-badge tnum" id="redBadge">3</span>
+      <div class="hud-card" id="hudCard">
+        <div class="hud-grab-bar">
+          <span class="grab-pill"></span>
+          <button class="collapse-btn" id="collapseBtn" title="折叠为紧凑胶囊">—</button>
+        </div>
+
+        <div class="hud-content" id="hudContent"></div>
+
+        <!-- Compact Pill Mode (Urgency-First Dynamic) -->
+        <div class="compact-pill" id="compactPill" title="点击展开全部任务">
+          <span class="dot dot-amber" id="compactDot"></span>
+          <div class="compact-mid">
+            <span class="task-title" id="compactTitle" style="font-size:12px">fix-sqlite-lock</span>
+            <div class="bar-track" style="height:3px"><div class="bar-fill waiting" id="compactFill" style="width:100%"></div></div>
+          </div>
+          <span class="task-eta tnum" id="compactEta" style="font-size:11px;color:#f5a524">Approval</span>
+          <span class="badge-more tnum" id="compactMore">+3</span>
+        </div>
+
+        <div class="idle-pill" id="idlePill">
+          <span class="dot" style="background:rgba(255,255,255,0.28);width:5px;height:5px"></span>
+          <span>eta-bar · Idle</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer-bar">
+    <span>紧迫度序列：待审批 &gt; 停滞 &gt; 未读失败 &gt; 推进中 &gt; 未读完成（主界面看过即自动消红点）</span>
+    <span class="tnum" id="coordReadout">停靠坐标: (426, 40)</span>
+  </div>
+</div>
+
+<script>
+  const desktop = document.getElementById('desktop');
+  const hudWrap = document.getElementById('hudWrap');
+  const hudCard = document.getElementById('hudCard');
+  const hudContent = document.getElementById('hudContent');
+  const redBadge = document.getElementById('redBadge');
+  const mbRedDot = document.getElementById('mbRedDot');
+  const mbLabel = document.getElementById('mbLabel');
+  const hiddenTip = document.getElementById('hiddenTip');
+  const coordReadout = document.getElementById('coordReadout');
+  const syncStatus = document.getElementById('syncStatus');
+
+  const compactDot = document.getElementById('compactDot');
+  const compactTitle = document.getElementById('compactTitle');
+  const compactFill = document.getElementById('compactFill');
+  const compactEta = document.getElementById('compactEta');
+  const compactMore = document.getElementById('compactMore');
+
+  const actApprove = document.getElementById('actApprove');
+  const actUnstall = document.getElementById('actUnstall');
+  const actReadDone = document.getElementById('actReadDone');
+  const tagApprove = document.getElementById('tagApprove');
+  const tagUnstall = document.getElementById('tagUnstall');
+  const tagDone = document.getElementById('tagDone');
+  const resetBtn = document.getElementById('resetBtn');
+  const stateBtns = document.querySelectorAll('[data-state]');
+  const collapseBtn = document.getElementById('collapseBtn');
+  const menuBarToggle = document.getElementById('menuBarToggle');
+
+  let viewState = 'compact';
+  let sim = {};
+
+  function resetSim() {
+    sim = {
+      approvalPending: true,
+      stalledActive: true,
+      doneUnviewed: true
+    };
+    renderAll();
+  }
+
+  function getOrderedTasks() {
+    const list = [];
+    if (sim.approvalPending) {
+      list.push({ id: 'fix-sqlite-lock', kind: 'waiting_user', rank: 1, title: 'fix-sqlite-lock', stage: 'Needs shell approval', eta: 'Approval', pct: 100 });
+    }
+    if (sim.stalledActive) {
+      list.push({ id: 'run-e2e-suite', kind: 'stalled', rank: 2, title: 'run-e2e-suite', stage: 'No progress for 4m', eta: 'Stalled 4m', pct: 68 });
+    }
+    list.push({
+      id: 'auth-refactor', kind: 'working', rank: 4, title: 'auth-refactor', stage: 'Running unit tests', eta: '~3-6m', pct: 55,
+      subs: [{ name: 'test-runner', pct: 70 }, { name: 'type-check', pct: 40 }]
+    });
+    list.push({ id: 'build-cache', kind: 'scopeExpanded', rank: 4, title: 'build-cache', stage: 'Scope expanded · ~6-10m', eta: '45%', pct: 45, peak: 68 });
+    if (sim.doneUnviewed) {
+      list.push({ id: 'lint-api', kind: 'done_unviewed', rank: 5, title: 'lint-api', stage: 'Done · unviewed', eta: '12s ago', pct: 100 });
+    }
+    return list;
+  }
+
+  function renderAll() {
+    const tasks = getOrderedTasks();
+    const attentionCount = (sim.approvalPending ? 1 : 0) + (sim.stalledActive ? 1 : 0) + (sim.doneUnviewed ? 1 : 0);
+
+    // Top-right macOS red badge
+    redBadge.textContent = String(attentionCount);
+    redBadge.classList.toggle('hidden', attentionCount === 0 || viewState === 'idle-hide');
+    mbRedDot.style.display = attentionCount > 0 ? 'inline-block' : 'none';
+    mbLabel.textContent = attentionCount > 0 ? `eta · ${attentionCount}` : 'eta · ~3-6m';
+
+    // Host buttons state
+    actApprove.disabled = !sim.approvalPending;
+    tagApprove.textContent = sim.approvalPending ? '待审批 · P1' : '已批准（自动消点）';
+    tagApprove.className = 'host-tag ' + (sim.approvalPending ? 'tag-amber' : 'tag-done');
+
+    actUnstall.disabled = !sim.stalledActive;
+    tagUnstall.textContent = sim.stalledActive ? '停滞 4m · P2' : '已恢复推进';
+    tagUnstall.className = 'host-tag ' + (sim.stalledActive ? 'tag-amber' : 'tag-done');
+
+    actReadDone.disabled = !sim.doneUnviewed;
+    tagDone.textContent = sim.doneUnviewed ? '未读完成 · P5' : '已读（自动退场）';
+    tagDone.className = 'host-tag ' + (sim.doneUnviewed ? 'tag-green' : 'tag-done');
+
+    // Compact Pill selects TOP urgency task
+    const hero = tasks[0];
+    compactTitle.textContent = hero.title;
+    compactMore.textContent = tasks.length > 1 ? `+${tasks.length - 1}` : '';
+    compactMore.style.display = tasks.length > 1 ? 'inline-block' : 'none';
+
+    if (hero.kind === 'waiting_user') {
+      compactDot.className = 'dot dot-amber';
+      compactFill.className = 'bar-fill waiting';
+      compactFill.style.width = '100%';
+      compactEta.textContent = 'Approval';
+      compactEta.style.color = '#f5a524';
+      syncStatus.textContent = '折叠代表：fix-sqlite-lock（最急 · 等待审批）';
+    } else if (hero.kind === 'stalled') {
+      compactDot.className = 'dot dot-amber';
+      compactFill.className = 'bar-fill stalled';
+      compactFill.style.width = '68%';
+      compactEta.textContent = 'Stalled 4m';
+      compactEta.style.color = '#f5a524';
+      syncStatus.textContent = '折叠代表：run-e2e-suite（最急 · 停滞优先于正常任务）';
+    } else {
+      compactDot.className = 'dot dot-blue';
+      compactFill.className = 'bar-fill';
+      compactFill.style.width = `${hero.pct}%`;
+      compactEta.textContent = hero.eta;
+      compactEta.style.color = '#f8fafc';
+      syncStatus.textContent = attentionCount === 0
+        ? '红点已自动清零 · 折叠代表回落到 auth-refactor'
+        : '折叠代表：auth-refactor（仍有未读完成红点）';
+    }
+
+    // Expanded HUD rows (strict urgency order)
+    let html = '';
+    tasks.forEach((t, idx) => {
+      if (idx > 0 && t.kind !== 'waiting_user' && t.kind !== 'done_unviewed') {
+        html += '<div class="divider"></div>';
+      }
+      if (t.kind === 'waiting_user') {
+        html += `
+          <div class="approval-box">
+            <div style="display:flex;align-items:center;gap:7px;min-width:0">
+              <span class="dot dot-amber"></span>
+              <div style="min-width:0">
+                <div class="task-title" style="font-size:12px">${t.title}</div>
+                <div style="font-size:10px;color:#94a3b8">${t.stage}</div>
+              </div>
+            </div>
+            <button class="open-btn" data-jump-approve="1">Open</button>
+          </div>`;
+      } else if (t.kind === 'stalled') {
+        html += `
+          <div class="task-item">
+            <div class="row-top">
+              <div class="row-left"><span class="dot dot-amber"></span><span class="task-title">${t.title}</span></div>
+              <span class="tnum" style="font-size:11px;font-weight:500;color:#f5a524">${t.eta}</span>
+            </div>
+            <div class="bar-pad"><div class="bar-track"><div class="bar-fill stalled" style="width:${t.pct}%"></div></div></div>
+          </div>`;
+      } else if (t.kind === 'working') {
+        html += `
+          <div class="task-item">
+            <div class="row-top">
+              <div class="row-left"><span class="dot dot-blue"></span><span class="task-title">${t.title}</span></div>
+              <span class="task-eta tnum">${t.eta}</span>
+            </div>
+            <div class="task-sub"><span>${t.stage}</span><span class="tnum">${t.pct}%</span></div>
+            <div class="bar-pad"><div class="bar-track"><div class="bar-fill" style="width:${t.pct}%"></div></div></div>
+            <div class="subs">
+              ${t.subs.map(s => `
+                <div class="sub-row">
+                  <span class="sub-branch">└</span>
+                  <span>${s.name}</span>
+                  <div class="sub-track"><div class="sub-fill" style="width:${s.pct}%"></div></div>
+                  <span class="tnum" style="text-align:right">${s.pct}%</span>
+                </div>`).join('')}
+            </div>
+          </div>`;
+      } else if (t.kind === 'scopeExpanded') {
+        html += `
+          <div class="task-item">
+            <div class="row-top">
+              <div class="row-left"><span class="dot dot-blue"></span><span class="task-title">${t.title}</span></div>
+              <span class="tnum" style="font-size:10.5px;color:#94a3b8">${t.eta}</span>
+            </div>
+            <div class="task-sub"><span>${t.stage}</span></div>
+            <div class="bar-pad"><div class="bar-track"><div class="bar-fill" style="width:${t.pct}%"></div><div class="peak-tick" style="left:${t.peak}%"></div></div></div>
+          </div>`;
+      } else if (t.kind === 'done_unviewed') {
+        html += `
+          <div class="done-box">
+            <span><strong style="color:#34d399">Done</strong> · ${t.title} <span style="color:#94a3b8">(未读)</span></span>
+            <span class="tnum" style="color:#94a3b8">${t.eta}</span>
+          </div>`;
+      }
+    });
+    hudContent.innerHTML = html;
+
+    const openBtn = hudContent.querySelector('[data-jump-approve]');
+    if (openBtn) {
+      openBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sim.approvalPending = false;
+        renderAll();
+      });
+    }
+    clampHud();
+  }
+
+  function applyView(state) {
+    viewState = state;
+    stateBtns.forEach((b) => b.classList.toggle('active', b.dataset.state === state));
+    hudWrap.classList.toggle('is-compact', state === 'compact');
+    hudWrap.classList.toggle('is-idle-pill', state === 'idle-pill');
+    hudWrap.classList.toggle('is-hidden', state === 'idle-hide');
+    hiddenTip.classList.toggle('show', state === 'idle-hide');
+    renderAll();
+  }
+
+  function clampHud() {
+    const deskRect = desktop.getBoundingClientRect();
+    const hudRect = hudWrap.getBoundingClientRect();
+    const maxL = Math.max(10, deskRect.width - hudRect.width - 10);
+    const maxT = Math.max(34, deskRect.height - hudRect.height - 10);
+    let left = parseFloat(hudWrap.style.left || 426);
+    let top = parseFloat(hudWrap.style.top || 40);
+    left = Math.min(Math.max(10, left), maxL);
+    top = Math.min(Math.max(34, top), maxT);
+    hudWrap.style.left = Math.round(left) + 'px';
+    hudWrap.style.top = Math.round(top) + 'px';
+    coordReadout.textContent = `停靠坐标: (${Math.round(left)}, ${Math.round(top)})`;
+  }
+
+  stateBtns.forEach((b) => b.addEventListener('click', () => applyView(b.dataset.state)));
+  collapseBtn.addEventListener('click', (e) => { e.stopPropagation(); applyView('compact'); });
+  menuBarToggle.addEventListener('click', () => applyView(viewState === 'expanded' ? 'compact' : 'expanded'));
+
+  actApprove.addEventListener('click', () => { sim.approvalPending = false; renderAll(); });
+  actUnstall.addEventListener('click', () => { sim.stalledActive = false; renderAll(); });
+  actReadDone.addEventListener('click', () => { sim.doneUnviewed = false; renderAll(); });
+  resetBtn.addEventListener('click', () => resetSim());
+
+  // Real pointer drag support
+  let dragging = false, moved = false, startX = 0, startY = 0, origL = 0, origT = 0;
+
+  hudCard.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    dragging = true;
+    moved = false;
+    startX = e.clientX;
+    startY = e.clientY;
+    origL = parseFloat(hudWrap.style.left || 426);
+    origT = parseFloat(hudWrap.style.top || 40);
+    hudWrap.classList.add('dragging');
+    hudCard.setPointerCapture(e.pointerId);
+  });
+
+  hudCard.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
+    hudWrap.style.left = (origL + dx) + 'px';
+    hudWrap.style.top = (origT + dy) + 'px';
+    clampHud();
+  });
+
+  hudCard.addEventListener('pointerup', (e) => {
+    if (!dragging) return;
+    dragging = false;
+    hudWrap.classList.remove('dragging');
+    hudCard.releasePointerCapture(e.pointerId);
+    if (!moved && (viewState === 'compact' || viewState === 'idle-pill')) {
+      applyView('expanded');
+    }
+  });
+
+  resetSim();
+</script>
+</body>
+</html>

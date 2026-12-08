@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>eta-bar · Direction A (Notch Ceramic) Interactive Spec</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif);
+    color: var(--foreground, #f1f5f9);
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .tnum { font-variant-numeric: tabular-nums; }
+
+  .shell {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* Control bar */
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
+    background: var(--card, rgba(255,255,255,0.04));
+    border: 1px solid var(--border, rgba(255,255,255,0.10));
+    border-radius: var(--radius, 10px);
+  }
+
+  .btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .btn {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted-foreground, #94a3b8);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 5px 9px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+
+  .btn:hover {
+    color: var(--foreground, #f8fafc);
+    background: var(--secondary, rgba(255,255,255,0.06));
+  }
+
+  .btn.active {
+    background: #2f7cf6;
+    color: #ffffff;
+  }
+
+  .display-switch {
+    display: inline-flex;
+    background: var(--secondary, rgba(255,255,255,0.05));
+    border: 1px solid var(--border, rgba(255,255,255,0.10));
+    border-radius: 8px;
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .display-switch .btn {
+    padding: 4px 8px;
+    font-size: 11.5px;
+    border-radius: 6px;
+  }
+
+  .display-switch .btn.active {
+    background: var(--foreground, #f8fafc);
+    color: var(--background, #0b0d12);
+  }
+
+  /* Simulated macOS screen */
+  .desktop {
+    position: relative;
+    width: 100%;
+    min-height: 368px;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    background:
+      radial-gradient(90% 80% at 22% 18%, rgba(56, 98, 168, 0.42), transparent 60%),
+      radial-gradient(80% 70% at 84% 75%, rgba(35, 58, 98, 0.45), transparent 62%),
+      linear-gradient(160deg, #1b273c 0%, #101724 55%, #0c111b 100%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  /* Subtle blurred IDE window behind */
+  .bg-ide {
+    position: absolute;
+    left: 50%;
+    top: 66px;
+    transform: translateX(-50%);
+    width: 82%;
+    height: 276px;
+    border-radius: 10px;
+    background: rgba(13, 17, 25, 0.72);
+    border: 1px solid rgba(255,255,255,0.06);
+    box-shadow: 0 24px 48px rgba(0,0,0,0.45);
+    padding: 12px 14px;
+    pointer-events: none;
+    filter: blur(1.2px);
+    opacity: 0.72;
+  }
+
+  .bg-dots {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 16px;
+  }
+
+  .bg-dots span {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    opacity: 0.65;
+  }
+
+  .bg-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-left: 8px;
+  }
+
+  .bg-line {
+    height: 7px;
+    border-radius: 4px;
+    background: rgba(148, 163, 184, 0.14);
+  }
+
+  /* Menu bar */
+  .menubar {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    height: 30px;
+    padding: 0 16px;
+    background: rgba(0, 0, 0, 0.28);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 500;
+    color: rgba(248, 250, 252, 0.84);
+    user-select: none;
+  }
+
+  .mb-group {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  /* Notch / Edge Anchor */
+  .anchor-layer {
+    position: relative;
+    z-index: 5;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-top: -30px;
+  }
+
+  .desktop.external .anchor-layer {
+    margin-top: 6px;
+  }
+
+  /* Compact notch housing */
+  .notch-pill {
+    background: #000000;
+    color: #f8fafc;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-top: none;
+    border-radius: 0 0 14px 14px;
+    height: 32px;
+    min-width: 280px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    box-shadow: 0 8px 20px rgba(0,0,0,0.52);
+    cursor: pointer;
+    transition: min-width 220ms cubic-bezier(0.22, 1, 0.36, 1), height 220ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 220ms ease, opacity 180ms ease;
+    user-select: none;
+  }
+
+  .desktop.external .notch-pill {
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 12px;
+    height: 30px;
+    min-width: 254px;
+  }
+
+  .notch-pill.is-idle {
+    min-width: 124px;
+    height: 26px;
+    padding: 0 12px;
+    justify-content: center;
+    border-color: rgba(255,255,255,0.10);
+  }
+
+  .desktop.external .notch-pill.is-idle {
+    min-width: 56px;
+    width: 56px;
+    height: 5px;
+    padding: 0;
+    border-radius: 99px;
+    opacity: 0.65;
+    margin-top: -4px;
+  }
+
+  .desktop.external .notch-pill.is-idle > * {
+    display: none;
+  }
+
+  .camera {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #2f4375, #090c14 72%);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08);
+    flex-shrink: 0;
+  }
+
+  .desktop.external .camera {
+    display: none;
+  }
+
+  .idle-dot {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.22);
+  }
+
+  .wing-left {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 112px;
+  }
+
+  .wing-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #f8fafc;
+    line-height: 1.1;
+    letter-spacing: -0.01em;
+  }
+
+  .wing-track {
+    width: 100%;
+    height: 2.5px;
+    background: rgba(255,255,255,0.16);
+    border-radius: 99px;
+    overflow: hidden;
+  }
+
+  .wing-fill {
+    height: 100%;
+    background: #2f7cf6;
+    border-radius: 99px;
+    box-shadow: 0 0 6px rgba(47,124,246,0.55);
+    transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1), background 200ms ease;
+  }
+
+  .wing-fill.stalled {
+    background: repeating-linear-gradient(-45deg, rgba(245,165,36,0.8) 0 3px, rgba(245,165,36,0.25) 3px 6px);
+    box-shadow: none;
+  }
+
+  .wing-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .wing-eta {
+    font-size: 12px;
+    font-weight: 600;
+    color: #f8fafc;
+    letter-spacing: -0.01em;
+  }
+
+  .wing-badge {
+    font-size: 10px;
+    font-weight: 600;
+    color: #94a3b8;
+    background: rgba(255,255,255,0.10);
+    padding: 1px 5px;
+    border-radius: 99px;
+  }
+
+  .wing-amber-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #f5a524;
+    box-shadow: 0 0 6px rgba(245,165,36,0.75);
+  }
+
+  /* Expanded ceramic tray */
+  .tray {
+    margin-top: 8px;
+    width: 344px;
+    max-width: calc(100% - 24px);
+    background: #07080a;
+    border: 1px solid rgba(255,255,255,0.13);
+    border-radius: 16px;
+    padding: 12px 14px;
+    color: #f8fafc;
+    box-shadow: 0 16px 36px rgba(0,0,0,0.58);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: opacity 180ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .tray.hidden {
+    display: none;
+  }
+
+  .task-block {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .row-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .task-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #f8fafc;
+    letter-spacing: -0.01em;
+  }
+
+  .task-eta {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #f8fafc;
+    letter-spacing: -0.01em;
+  }
+
+  .row-sub {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    color: #94a3b8;
+  }
+
+  .bar-track {
+    position: relative;
+    width: 100%;
+    height: 5px;
+    background: rgba(255,255,255,0.13);
+    border-radius: 99px;
+    overflow: visible;
+  }
+
+  .bar-fill {
+    height: 100%;
+    background: #2f7cf6;
+    border-radius: 99px;
+    transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .bar-fill.stalled {
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(245,165,36,0.75) 0 4px,
+      rgba(245,165,36,0.22) 4px 8px
+    );
+  }
+
+  .peak-tick {
+    position: absolute;
+    top: -3px;
+    width: 1.5px;
+    height: 11px;
+    background: rgba(226, 232, 240, 0.68);
+    border-radius: 1px;
+    display: none;
+  }
+
+  .peak-tick.show { display: block; }
+
+  .subagents {
+    margin-top: 2px;
+    padding-left: 12px;
+    border-left: 1px solid rgba(255,255,255,0.14);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .sub-row {
+    display: grid;
+    grid-template-columns: 82px 1fr 32px;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+    color: #cbd5e1;
+  }
+
+  .sub-track {
+    height: 3px;
+    background: rgba(255,255,255,0.12);
+    border-radius: 99px;
+    overflow: hidden;
+  }
+
+  .sub-fill {
+    height: 100%;
+    background: #5395ff;
+    border-radius: 99px;
+  }
+
+  .divider {
+    height: 1px;
+    background: rgba(255,255,255,0.09);
+  }
+
+  /* 5s Non-modal Attention Toasts */
+  .toast {
+    margin-top: 8px;
+    width: 344px;
+    max-width: calc(100% - 24px);
+    background: #060708;
+    border-radius: 14px;
+    padding: 10px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    color: #f8fafc;
+    box-shadow: 0 14px 28px rgba(0,0,0,0.56);
+    animation: dropIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .toast.hidden { display: none; }
+
+  .toast.amber {
+    border: 1px solid rgba(245, 165, 36, 0.72);
+    box-shadow: 0 0 0 1px rgba(245,165,36,0.16), 0 14px 28px rgba(0,0,0,0.56);
+  }
+
+  .toast.done {
+    border: 1px solid rgba(52, 211, 153, 0.42);
+    border-radius: 12px;
+    padding: 8px 12px;
+  }
+
+  .amber-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #f5a524;
+    box-shadow: 0 0 8px rgba(245,165,36,0.75);
+    flex-shrink: 0;
+  }
+
+  .open-btn {
+    appearance: none;
+    background: rgba(255,255,255,0.12);
+    border: 1px solid rgba(255,255,255,0.18);
+    color: #ffffff;
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 4px 12px;
+    border-radius: 99px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .open-btn:hover {
+    background: rgba(255,255,255,0.20);
+  }
+
+  @keyframes dropIn {
+    from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  /* Spec strip at bottom */
+  .spec-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    justify-content: space-between;
+    padding: 8px 12px;
+    background: var(--card, rgba(255,255,255,0.03));
+    border: 1px solid var(--border, rgba(255,255,255,0.10));
+    border-radius: var(--radius, 10px);
+    font-size: 11.5px;
+    color: var(--muted-foreground, #94a3b8);
+  }
+
+  .swatch {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .swatch i {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    border: 1px solid rgba(255,255,255,0.22);
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="controls">
+    <div class="btn-row" role="tablist" aria-label="Direction A states">
+      <button class="btn" data-mode="idle">空闲收起</button>
+      <button class="btn active" data-mode="expanded">多任务展开</button>
+      <button class="btn" data-mode="compact">仅顶栏紧凑态</button>
+      <button class="btn" data-mode="approval">审批 5s 轻弹</button>
+      <button class="btn" data-mode="anomaly">回退与停滞</button>
+      <button class="btn" data-mode="done">刚完成提醒</button>
+    </div>
+    <div class="display-switch" aria-label="Display mode">
+      <button class="btn active" data-display="notch">MacBook 刘海屏</button>
+      <button class="btn" data-display="external">外接无刘海屏</button>
+    </div>
+  </div>
+
+  <div class="desktop" id="desktop">
+    <div class="menubar">
+      <div class="mb-group">
+        <strong>Editor</strong>
+        <span>File</span>
+        <span>Edit</span>
+        <span>View</span>
+      </div>
+      <div class="mb-group">
+        <span class="tnum">10:42</span>
+      </div>
+    </div>
+
+    <div class="bg-ide" aria-hidden="true">
+      <div class="bg-dots">
+        <span style="background:#ef4444"></span>
+        <span style="background:#f59e0b"></span>
+        <span style="background:#22c55e"></span>
+      </div>
+      <div class="bg-lines">
+        <div class="bg-line" style="width:42%"></div>
+        <div class="bg-line" style="width:68%"></div>
+        <div class="bg-line" style="width:54%"></div>
+        <div class="bg-line" style="width:76%"></div>
+        <div class="bg-line" style="width:36%"></div>
+        <div class="bg-line" style="width:61%"></div>
+      </div>
+    </div>
+
+    <div class="anchor-layer">
+      <!-- Compact Notch / Edge Bar -->
+      <div class="notch-pill" id="notchPill" title="点击切换展开或收起多任务面板">
+        <div class="wing-left" id="wingLeft">
+          <span class="wing-title" id="wingTitle">auth-refactor</span>
+          <div class="wing-track"><div class="wing-fill" id="wingFill" style="width:55%"></div></div>
+        </div>
+        <span class="camera" id="cameraDot"></span>
+        <span class="idle-dot" id="idleDot" style="display:none"></span>
+        <div class="wing-right" id="wingRight">
+          <span class="wing-amber-dot" id="wingAmber" style="display:none"></span>
+          <span class="wing-eta tnum" id="wingEta">~3-6m</span>
+          <span class="wing-badge tnum" id="wingBadge">+1</span>
+        </div>
+      </div>
+
+      <!-- Expanded Tray -->
+      <div class="tray" id="tray">
+        <div class="task-block" id="primaryBlock">
+          <div class="row-head">
+            <span class="task-title">auth-refactor</span>
+            <span class="task-eta tnum">~3-6m</span>
+          </div>
+          <div class="row-sub">
+            <span>Running unit tests</span>
+            <span class="tnum">55%</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:55%"></div></div>
+          <div class="subagents">
+            <div class="sub-row">
+              <span>test-runner</span>
+              <div class="sub-track"><div class="sub-fill" style="width:70%"></div></div>
+              <span class="tnum" style="text-align:right">70%</span>
+            </div>
+            <div class="sub-row">
+              <span>type-check</span>
+              <div class="sub-track"><div class="sub-fill" style="width:40%"></div></div>
+              <span class="tnum" style="text-align:right">40%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="task-block" id="secondaryBlock">
+          <div class="row-head">
+            <span class="task-title">build-cache</span>
+            <span class="row-sub tnum" style="font-size:11px">Scope expanded · ~6-10m</span>
+          </div>
+          <div class="row-sub">
+            <span>Rebuilding workspace index</span>
+            <span class="tnum">45%</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill" style="width:45%"></div>
+            <div class="peak-tick show" style="left:68%" title="Earlier peak 68%"></div>
+          </div>
+        </div>
+
+        <div class="divider" id="stallDivider" style="display:none"></div>
+
+        <div class="task-block" id="stallBlock" style="display:none">
+          <div class="row-head">
+            <span class="task-title">run-e2e-suite</span>
+            <span class="tnum" style="font-size:11.5px;font-weight:500;color:#f5a524">Stalled 4m</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill stalled" style="width:62%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Waiting-User 5s Toast -->
+      <div class="toast amber hidden" id="approvalToast">
+        <div style="display:flex;align-items:center;gap:9px;min-width:0">
+          <span class="amber-dot"></span>
+          <div style="min-width:0">
+            <div class="task-title" style="font-size:13px">fix-sqlite-lock</div>
+            <div class="row-sub" style="font-size:11.5px">Needs shell approval</div>
+          </div>
+        </div>
+        <button class="open-btn" id="ackApprovalBtn">Open</button>
+      </div>
+
+      <!-- Done 5s Toast -->
+      <div class="toast done hidden" id="doneToast">
+        <span style="font-size:12px"><strong style="color:#34d399">Done</strong> · lint-api</span>
+        <span class="row-sub tnum" style="font-size:11px">12s ago</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="spec-strip">
+    <span class="swatch"><i style="background:#000000"></i>Bezel #000000</span>
+    <span class="swatch"><i style="background:#07080a"></i>Tray #07080A</span>
+    <span class="swatch"><i style="background:#2f7cf6"></i>Progress #2F7CF6</span>
+    <span class="swatch"><i style="background:#f5a524"></i>Attention #F5A524</span>
+    <span class="swatch"><i style="background:#34d399"></i>Done #34D399</span>
+    <span class="tnum">Tray 344pt · Non-activating NSPanel</span>
+  </div>
+</div>
+
+<script>
+  const desktop = document.getElementById('desktop');
+  const notchPill = document.getElementById('notchPill');
+  const wingLeft = document.getElementById('wingLeft');
+  const wingRight = document.getElementById('wingRight');
+  const wingTitle = document.getElementById('wingTitle');
+  const wingFill = document.getElementById('wingFill');
+  const wingEta = document.getElementById('wingEta');
+  const wingBadge = document.getElementById('wingBadge');
+  const wingAmber = document.getElementById('wingAmber');
+  const idleDot = document.getElementById('idleDot');
+  const tray = document.getElementById('tray');
+  const stallDivider = document.getElementById('stallDivider');
+  const stallBlock = document.getElementById('stallBlock');
+  const approvalToast = document.getElementById('approvalToast');
+  const doneToast = document.getElementById('doneToast');
+  const modeBtns = document.querySelectorAll('[data-mode]');
+  const displayBtns = document.querySelectorAll('[data-display]');
+
+  let currentMode = 'expanded';
+
+  function setMode(mode) {
+    currentMode = mode;
+    modeBtns.forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+
+    const isIdle = mode === 'idle';
+    notchPill.classList.toggle('is-idle', isIdle);
+    wingLeft.style.display = isIdle ? 'none' : 'flex';
+    wingRight.style.display = isIdle ? 'none' : 'flex';
+    idleDot.style.display = isIdle ? 'inline-block' : 'none';
+
+    wingTitle.textContent = mode === 'anomaly' ? 'run-e2e-suite' : 'auth-refactor';
+    wingFill.style.width = mode === 'anomaly' ? '62%' : '55%';
+    wingFill.classList.toggle('stalled', mode === 'anomaly');
+    wingEta.textContent = mode === 'anomaly' ? 'Stalled 4m' : '~3-6m';
+    wingEta.style.color = mode === 'anomaly' ? '#f5a524' : '#f8fafc';
+    wingBadge.style.display = (mode === 'expanded' || mode === 'compact' || mode === 'anomaly') ? 'inline-block' : 'none';
+    wingAmber.style.display = mode === 'approval' ? 'inline-block' : 'none';
+
+    tray.classList.toggle('hidden', mode !== 'expanded' && mode !== 'anomaly');
+    stallDivider.style.display = mode === 'anomaly' ? 'block' : 'none';
+    stallBlock.style.display = mode === 'anomaly' ? 'block' : 'none';
+    approvalToast.classList.toggle('hidden', mode !== 'approval');
+    doneToast.classList.toggle('hidden', mode !== 'done');
+  }
+
+  modeBtns.forEach((btn) => btn.addEventListener('click', () => setMode(btn.dataset.mode)));
+
+  displayBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      displayBtns.forEach((b) => b.classList.toggle('active', b === btn));
+      desktop.classList.toggle('external', btn.dataset.display === 'external');
+    });
+  });
+
+  notchPill.addEventListener('click', () => {
+    if (currentMode === 'idle') setMode('expanded');
+    else if (currentMode === 'expanded') setMode('compact');
+    else setMode('expanded');
+  });
+
+  document.getElementById('ackApprovalBtn').addEventListener('click', () => {
+    setMode('compact');
+  });
+
+  setMode('expanded');
+</script>
+</body>
+</html>

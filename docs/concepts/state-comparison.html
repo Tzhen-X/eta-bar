@@ -1,0 +1,1322 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>eta-bar · 3 Visual Directions × 4 Key States</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif);
+    color: var(--foreground, #e8eaed);
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  /* Controls bar */
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    background: var(--card, rgba(255,255,255,0.04));
+    border: 1px solid var(--border, rgba(255,255,255,0.10));
+    border-radius: var(--radius, 10px);
+  }
+
+  .seg-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .seg-btn {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted-foreground, #9aa0a6);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 5px 10px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+
+  .seg-btn:hover {
+    color: var(--foreground, #f1f3f4);
+    background: var(--secondary, rgba(255,255,255,0.06));
+  }
+
+  .seg-btn.active {
+    background: var(--primary, #2f7cf6);
+    color: var(--primary-foreground, #ffffff);
+  }
+
+  .hint-pill {
+    font-size: 11px;
+    color: var(--muted-foreground, #9aa0a6);
+  }
+
+  /* Direction section card */
+  .dir-card {
+    background: var(--card, rgba(255,255,255,0.03));
+    border: 1px solid var(--border, rgba(255,255,255,0.10));
+    border-radius: var(--radius, 12px);
+    padding: 14px 16px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .dir-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .dir-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--foreground, #f1f3f4);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .dir-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .badge-a { background: #14171f; color: #7bb2ff; border: 1px solid #2b3c5e; }
+  .badge-b { background: #f2f5fa; color: #1a56db; border: 1px solid #cbd5e1; }
+  .badge-c { background: #262930; color: #f59e0b; border: 1px solid #474c57; }
+
+  .dir-sub {
+    font-size: 12px;
+    color: var(--muted-foreground, #9aa0a6);
+  }
+
+  /* 4-State Grid (All mode) vs Single-State Stage */
+  .state-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  @media (max-width: 580px) {
+    .state-grid { grid-template-columns: 1fr; }
+  }
+
+  .state-grid.single-mode {
+    grid-template-columns: 1fr;
+  }
+
+  .state-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid rgba(128,128,128,0.16);
+  }
+
+  .state-cell.hidden { display: none; }
+
+  .cell-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--muted-foreground, #9aa0a6);
+    background: var(--secondary, rgba(255,255,255,0.03));
+    border-bottom: 1px solid rgba(128,128,128,0.12);
+  }
+
+  .cell-action {
+    appearance: none;
+    border: 1px solid rgba(128,128,128,0.28);
+    background: transparent;
+    color: var(--foreground, #e8eaed);
+    font: inherit;
+    font-size: 10.5px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+
+  .cell-action:hover {
+    background: rgba(128,128,128,0.16);
+  }
+
+  /* Simulated macOS screen stages */
+  .stage {
+    position: relative;
+    flex: 1;
+    padding: 0 12px 14px;
+    min-height: 112px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+  }
+
+  .stage-a {
+    background: radial-gradient(120% 100% at 50% 0%, #24344d 0%, #151c29 68%, #0f141e 100%);
+  }
+
+  .stage-b {
+    background:
+      linear-gradient(180deg, rgba(236, 241, 248, 0.96) 0px, rgba(236, 241, 248, 0.96) 22px, transparent 22px),
+      linear-gradient(135deg, #1a2130 0%, #111622 100%);
+  }
+
+  .stage-c {
+    background: radial-gradient(110% 100% at 50% 0%, #444241 0%, #2b2a2c 65%, #1d1d20 100%);
+  }
+
+  /* Mini fake macOS menu bar */
+  .menubar {
+    width: calc(100% + 24px);
+    height: 22px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    margin-bottom: 8px;
+    user-select: none;
+  }
+
+  .menubar-dark {
+    color: rgba(255,255,255,0.72);
+    background: rgba(0,0,0,0.28);
+  }
+
+  .menubar-light {
+    color: #1e2430;
+    background: transparent;
+  }
+
+  .menubar-left, .menubar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .tnum {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* =========================================================
+     DIRECTION A · Notch Ceramic (Apple Hardware Extension)
+     ========================================================= */
+  .a-notch-idle {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 112px;
+    height: 24px;
+    background: #000000;
+    border-radius: 0 0 12px 12px;
+    border: 1px solid rgba(255,255,255,0.10);
+    border-top: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    box-shadow: 0 6px 16px rgba(0,0,0,0.45);
+  }
+
+  .a-camera {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #2c3e6b, #090c14 70%);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08);
+  }
+
+  .a-idle-dot {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.22);
+  }
+
+  .a-idle-note {
+    margin-top: 38px;
+    font-size: 11px;
+    color: rgba(226,232,240,0.62);
+    text-align: center;
+  }
+
+  .a-notch-active {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    min-width: 212px;
+    height: 27px;
+    background: #000000;
+    border-radius: 0 0 14px 14px;
+    border: 1px solid rgba(255,255,255,0.14);
+    border-top: none;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    color: #f8fafc;
+    box-shadow: 0 10px 24px rgba(0,0,0,0.55);
+    cursor: pointer;
+  }
+
+  .a-wing-left {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 96px;
+  }
+
+  .a-wing-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: #f8fafc;
+    line-height: 1.1;
+  }
+
+  .a-hairline-track {
+    width: 100%;
+    height: 2.5px;
+    background: rgba(255,255,255,0.16);
+    border-radius: 99px;
+    overflow: hidden;
+  }
+
+  .a-hairline-fill {
+    height: 100%;
+    background: #2f7cf6;
+    border-radius: 99px;
+    box-shadow: 0 0 8px rgba(47,124,246,0.65);
+  }
+
+  .a-wing-eta {
+    font-size: 11px;
+    font-weight: 600;
+    color: #f8fafc;
+    letter-spacing: -0.01em;
+  }
+
+  .a-tray {
+    margin-top: 12px;
+    width: 100%;
+    max-width: 312px;
+    background: #07080a;
+    border: 1px solid rgba(255,255,255,0.13);
+    border-radius: 14px;
+    padding: 10px 12px;
+    color: #f1f5f9;
+    box-shadow: 0 12px 28px rgba(0,0,0,0.52);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .a-row-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .a-task-name {
+    font-size: 12px;
+    font-weight: 600;
+    color: #ffffff;
+  }
+
+  .a-stage-txt {
+    font-size: 10.5px;
+    color: #94a3b8;
+  }
+
+  .a-bar-wrap {
+    position: relative;
+    height: 5px;
+    background: rgba(255,255,255,0.13);
+    border-radius: 99px;
+    overflow: visible;
+  }
+
+  .a-bar-fill {
+    height: 100%;
+    background: #2f7cf6;
+    border-radius: 99px;
+  }
+
+  .a-peak-tick {
+    position: absolute;
+    top: -3px;
+    width: 1.5px;
+    height: 11px;
+    background: rgba(226,232,240,0.68);
+    border-radius: 1px;
+  }
+
+  .a-bar-stalled {
+    height: 100%;
+    border-radius: 99px;
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(245,165,36,0.75) 0 4px,
+      rgba(245,165,36,0.22) 4px 8px
+    );
+  }
+
+  .a-sub-list {
+    padding-left: 10px;
+    border-left: 1px solid rgba(255,255,255,0.14);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .a-sub-row {
+    display: grid;
+    grid-template-columns: 74px 1fr 28px;
+    align-items: center;
+    gap: 7px;
+    font-size: 10.5px;
+    color: #cbd5e1;
+  }
+
+  .a-sub-bar {
+    height: 3px;
+    background: rgba(255,255,255,0.12);
+    border-radius: 99px;
+    overflow: hidden;
+  }
+
+  .a-sub-fill {
+    height: 100%;
+    background: #5395ff;
+    border-radius: 99px;
+  }
+
+  .a-alert-pill {
+    margin-top: 12px;
+    width: 100%;
+    max-width: 312px;
+    background: #060708;
+    border: 1px solid rgba(245, 165, 36, 0.72);
+    border-radius: 13px;
+    padding: 9px 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    color: #f8fafc;
+    box-shadow: 0 0 0 1px rgba(245,165,36,0.15), 0 12px 24px rgba(0,0,0,0.52);
+  }
+
+  .a-amber-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #f5a524;
+    box-shadow: 0 0 8px rgba(245,165,36,0.75);
+    flex-shrink: 0;
+  }
+
+  .a-done-pill {
+    margin-top: 8px;
+    width: 100%;
+    max-width: 312px;
+    background: rgba(7, 8, 10, 0.92);
+    border: 1px solid rgba(52, 211, 153, 0.42);
+    border-radius: 12px;
+    padding: 7px 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    color: #e2e8f0;
+    font-size: 11px;
+  }
+
+  .a-open-btn {
+    background: rgba(255,255,255,0.12);
+    border: 1px solid rgba(255,255,255,0.18);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 3px 10px;
+    border-radius: 99px;
+    white-space: nowrap;
+  }
+
+  /* =========================================================
+     DIRECTION B · Swiss Transit Daylight Ribbon
+     ========================================================= */
+  .b-idle-edge {
+    width: 84px;
+    height: 3px;
+    background: rgba(26, 86, 219, 0.52);
+    border-radius: 99px;
+    margin-top: -6px;
+    box-shadow: 0 1px 6px rgba(26,86,219,0.28);
+  }
+
+  .b-idle-note {
+    margin-top: 30px;
+    font-size: 11px;
+    color: rgba(226,232,240,0.68);
+    text-align: center;
+  }
+
+  .b-ribbon {
+    width: 100%;
+    max-width: 312px;
+    background: rgba(248, 249, 251, 0.94);
+    border: 1px solid rgba(15, 23, 42, 0.14);
+    border-radius: 9px;
+    padding: 7px 10px;
+    color: #14181f;
+    box-shadow: 0 8px 22px rgba(0,0,0,0.34);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+  }
+
+  .b-segs {
+    display: flex;
+    gap: 2px;
+    align-items: center;
+  }
+
+  .b-seg {
+    width: 9px;
+    height: 7px;
+    border-radius: 1.5px;
+    background: #d8dee8;
+  }
+
+  .b-seg.on { background: #1a56db; }
+  .b-seg.backtrack {
+    background: repeating-linear-gradient(
+      -45deg,
+      #e08a1e 0 2.5px,
+      #f8edd8 2.5px 5px
+    );
+  }
+  .b-seg.stall { background: #7b8799; }
+
+  .b-card {
+    margin-top: 8px;
+    width: 100%;
+    max-width: 312px;
+    background: rgba(248, 249, 251, 0.96);
+    border: 1px solid rgba(15, 23, 42, 0.14);
+    border-radius: 10px;
+    color: #14181f;
+    box-shadow: 0 12px 26px rgba(0,0,0,0.36);
+    overflow: hidden;
+  }
+
+  .b-row {
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .b-row + .b-row {
+    border-top: 1px solid rgba(15,23,42,0.09);
+  }
+
+  .b-row-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .b-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #14181f;
+    letter-spacing: -0.01em;
+  }
+
+  .b-meta {
+    font-size: 10.5px;
+    color: #4b5563;
+  }
+
+  .b-eta {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #14181f;
+  }
+
+  .b-sub {
+    padding-left: 10px;
+    border-left: 1.5px solid #cbd5e1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 2px;
+  }
+
+  .b-sub-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 10.5px;
+    color: #334155;
+  }
+
+  .b-alert {
+    margin-top: 6px;
+    width: 100%;
+    max-width: 312px;
+    background: rgba(248, 249, 251, 0.97);
+    border: 1px solid rgba(15, 23, 42, 0.14);
+    border-radius: 10px;
+    display: flex;
+    align-items: stretch;
+    overflow: hidden;
+    color: #14181f;
+    box-shadow: 0 12px 26px rgba(0,0,0,0.38);
+  }
+
+  .b-alert-flag {
+    width: 6px;
+    background: #e04f16;
+    flex-shrink: 0;
+  }
+
+  .b-alert-body {
+    flex: 1;
+    padding: 9px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .b-review-btn {
+    background: #e04f16;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 6px;
+    white-space: nowrap;
+  }
+
+  .b-done-card {
+    margin-top: 8px;
+    width: 100%;
+    max-width: 312px;
+    background: rgba(248, 249, 251, 0.94);
+    border: 1px solid rgba(15, 23, 42, 0.12);
+    border-left: 4px solid #15803d;
+    border-radius: 8px;
+    padding: 7px 10px;
+    color: #14181f;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+  }
+
+  /* =========================================================
+     DIRECTION C · Machined Titanium Telemetry Strip
+     ========================================================= */
+  .c-idle-lip {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 124px;
+    height: 6px;
+    background: linear-gradient(180deg, #3a3d45 0%, #24262b 100%);
+    border-radius: 0 0 4px 4px;
+    border: 1px solid rgba(255,255,255,0.14);
+    border-top: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.45);
+  }
+
+  .c-idle-slit {
+    width: 28px;
+    height: 1.5px;
+    background: rgba(244,245,247,0.28);
+    border-radius: 1px;
+  }
+
+  .c-idle-note {
+    margin-top: 32px;
+    font-size: 11px;
+    color: rgba(232,234,237,0.68);
+    text-align: center;
+  }
+
+  .c-shell {
+    width: 100%;
+    max-width: 316px;
+    background: linear-gradient(180deg, #353840 0%, #23252b 100%);
+    border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 9px;
+    padding: 5px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 10px 24px rgba(0,0,0,0.48);
+  }
+
+  .c-well {
+    background: #121418;
+    border: 1px solid rgba(0,0,0,0.65);
+    border-radius: 5px;
+    padding: 7px 9px;
+    color: #f4f5f7;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    box-shadow: inset 0 1px 4px rgba(0,0,0,0.7);
+  }
+
+  .c-mono {
+    font-family: var(--font-mono, "SF Mono", ui-monospace, Menlo, monospace);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .c-vernier-wrap {
+    position: relative;
+    height: 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .c-vernier-track {
+    position: relative;
+    height: 4px;
+    background: rgba(255,255,255,0.08);
+    border-radius: 1px;
+  }
+
+  .c-vernier-bar {
+    height: 100%;
+    background: #f4f5f7;
+    box-shadow: 0 0 6px rgba(244,245,247,0.4);
+  }
+
+  .c-ticks {
+    height: 6px;
+    background: repeating-linear-gradient(
+      90deg,
+      rgba(255,255,255,0.28) 0 1px,
+      transparent 1px 10%
+    );
+  }
+
+  .c-fiber-row {
+    display: grid;
+    grid-template-columns: 74px 1fr;
+    align-items: center;
+    gap: 8px;
+    font-size: 10px;
+    color: #9ca3af;
+  }
+
+  .c-fiber-track {
+    height: 2.5px;
+    background: rgba(255,255,255,0.08);
+    border-radius: 1px;
+    overflow: hidden;
+  }
+
+  .c-fiber-fill {
+    height: 100%;
+    background: #60a5fa;
+  }
+
+  .c-bracket {
+    position: relative;
+    height: 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 3px;
+  }
+
+  .c-bracket-row {
+    position: relative;
+    height: 7px;
+    background: rgba(255,255,255,0.06);
+    border-radius: 1px;
+  }
+
+  .c-bracket-fill {
+    position: absolute;
+    left: 0;
+    top: 1.5px;
+    width: 45%;
+    height: 4px;
+    background: #f4f5f7;
+  }
+
+  .c-bracket-line {
+    position: absolute;
+    left: 45%;
+    width: 25%;
+    top: 0;
+    height: 7px;
+    border-left: 1.5px solid #cbd5e1;
+    border-right: 1.5px solid #cbd5e1;
+    display: flex;
+    align-items: center;
+  }
+
+  .c-bracket-line::before {
+    content: "";
+    width: 100%;
+    border-top: 1px dashed rgba(203,213,225,0.8);
+  }
+
+  .c-stall-bar {
+    height: 5px;
+    width: 68%;
+    background: repeating-linear-gradient(
+      -45deg,
+      #f59e0b 0 4px,
+      rgba(245,158,11,0.18) 4px 8px
+    );
+  }
+
+  .c-led {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #fde68a, #f59e0b 65%, #b45309 100%);
+    box-shadow: 0 0 10px rgba(245,158,11,0.85);
+    flex-shrink: 0;
+  }
+
+  .c-keycap {
+    background: linear-gradient(180deg, #a6acb7 0%, #7d838e 100%);
+    color: #111317;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 4px;
+    border: 1px solid rgba(255,255,255,0.45);
+    box-shadow: 0 2px 0 #3f434b;
+    white-space: nowrap;
+  }
+
+  .divider-thin {
+    height: 1px;
+    background: rgba(255,255,255,0.09);
+  }
+
+  /* Expandable demo toggle */
+  .collapsible.collapsed {
+    display: none;
+  }
+
+  .pulse-ring {
+    animation: alertPulse 1.4s ease-out 2;
+  }
+
+  @keyframes alertPulse {
+    0% { transform: scale(1); }
+    40% { transform: scale(1.018); }
+    100% { transform: scale(1); }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="toolbar">
+    <div class="seg-group" role="tablist" aria-label="State view switcher">
+      <button class="seg-btn active" data-view="all">全部 4 态对比</button>
+      <button class="seg-btn" data-view="idle">1. 空闲态</button>
+      <button class="seg-btn" data-view="active">2. 推进与子代理</button>
+      <button class="seg-btn" data-view="attention">3. 确认与完成提醒</button>
+      <button class="seg-btn" data-view="anomaly">4. 回退与停滞</button>
+    </div>
+    <span class="hint-pill">点击顶部条可展开/收起子代理</span>
+  </div>
+
+  <!-- DIRECTION A -->
+  <section class="dir-card">
+    <div class="dir-head">
+      <div class="dir-title">
+        <span class="dir-badge badge-a">A</span>
+        <span>Notch Ceramic · 原生刘海釉面</span>
+      </div>
+      <span class="dir-sub">零边框融合 MacBook 刘海，纯黑釉面配蓝宝石细线，空闲时彻底隐身</span>
+    </div>
+
+    <div class="state-grid" data-grid>
+      <!-- A1: Idle -->
+      <div class="state-cell" data-state="idle">
+        <div class="cell-label"><span>空闲态 · 隐入刘海</span><span>0px 额外占位</span></div>
+        <div class="stage stage-a">
+          <div class="menubar menubar-dark">
+            <div class="menubar-left"><span>Editor</span><span>File</span><span>Edit</span></div>
+            <div class="menubar-right"><span class="tnum">10:42</span></div>
+          </div>
+          <div class="a-notch-idle">
+            <span class="a-camera"></span>
+            <span class="a-idle-dot"></span>
+          </div>
+          <div class="a-idle-note">无活跃任务时彻底收进物理刘海，仅留极弱呼吸微点</div>
+        </div>
+      </div>
+
+      <!-- A2: Active -->
+      <div class="state-cell" data-state="active">
+        <div class="cell-label">
+          <span>推进态 · 多任务与子代理</span>
+          <button class="cell-action" data-toggle-target="a-drawer">展开/收起</button>
+        </div>
+        <div class="stage stage-a">
+          <div class="menubar menubar-dark">
+            <div class="menubar-left"><span>Editor</span></div>
+            <div class="menubar-right"><span class="tnum">10:42</span></div>
+          </div>
+          <div class="a-notch-active" data-toggle-target="a-drawer" title="点击展开或收起子代理">
+            <div class="a-wing-left">
+              <span class="a-wing-title">auth-refactor</span>
+              <div class="a-hairline-track"><div class="a-hairline-fill" style="width:55%"></div></div>
+            </div>
+            <span class="a-camera"></span>
+            <span class="a-wing-eta tnum">~3-6m</span>
+          </div>
+
+          <div class="a-tray collapsible" id="a-drawer">
+            <div class="a-row-top">
+              <div>
+                <div class="a-task-name">auth-refactor</div>
+                <div class="a-stage-txt">Running unit tests</div>
+              </div>
+              <div class="tnum" style="text-align:right">
+                <div class="a-task-name">~3-6m</div>
+                <div class="a-stage-txt">55%</div>
+              </div>
+            </div>
+            <div class="a-bar-wrap"><div class="a-bar-fill" style="width:55%"></div></div>
+            <div class="a-sub-list">
+              <div class="a-sub-row">
+                <span>test-runner</span>
+                <div class="a-sub-bar"><div class="a-sub-fill" style="width:70%"></div></div>
+                <span class="tnum" style="text-align:right">70%</span>
+              </div>
+              <div class="a-sub-row">
+                <span>type-check</span>
+                <div class="a-sub-bar"><div class="a-sub-fill" style="width:40%"></div></div>
+                <span class="tnum" style="text-align:right">40%</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- A3: Attention -->
+      <div class="state-cell" data-state="attention">
+        <div class="cell-label">
+          <span>等待确认 / 刚完成 · 约 5 秒轻弹</span>
+          <button class="cell-action" data-pulse="a-alert">模拟弹出</button>
+        </div>
+        <div class="stage stage-a">
+          <div class="menubar menubar-dark">
+            <div class="menubar-left"><span>Editor</span><span>File</span></div>
+            <div class="menubar-right"><span class="tnum">10:42</span></div>
+          </div>
+          <div class="a-alert-pill" id="a-alert">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0">
+              <span class="a-amber-dot"></span>
+              <div style="min-width:0">
+                <div class="a-task-name">fix-sqlite-lock</div>
+                <div class="a-stage-txt">Needs shell approval</div>
+              </div>
+            </div>
+            <span class="a-open-btn">Open</span>
+          </div>
+          <div class="a-done-pill">
+            <span><strong style="color:#34d399">Done</strong> · lint-api</span>
+            <span class="a-stage-txt">12s ago</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- A4: Anomalies -->
+      <div class="state-cell" data-state="anomaly">
+        <div class="cell-label"><span>异常态 · 范围扩大回退 & 停滞</span><span>透明标出不确定性</span></div>
+        <div class="stage stage-a">
+          <div class="menubar menubar-dark">
+            <div class="menubar-left"><span>Editor</span><span>File</span></div>
+            <div class="menubar-right"><span class="tnum">10:42</span></div>
+          </div>
+          <div class="a-tray" style="margin-top:4px">
+            <div>
+              <div class="a-row-top" style="margin-bottom:4px">
+                <span class="a-task-name">build-cache</span>
+                <span class="a-stage-txt tnum">Scope expanded · ~6-10m</span>
+              </div>
+              <div class="a-bar-wrap">
+                <div class="a-bar-fill" style="width:45%"></div>
+                <div class="a-peak-tick" style="left:68%" title="此前峰值 68%"></div>
+              </div>
+            </div>
+            <div class="divider-thin"></div>
+            <div>
+              <div class="a-row-top" style="margin-bottom:4px">
+                <span class="a-task-name">run-e2e-suite</span>
+                <span class="tnum" style="font-size:10.5px;color:#f5a524">Stalled 4m</span>
+              </div>
+              <div class="a-bar-wrap">
+                <div class="a-bar-stalled" style="width:62%"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- DIRECTION B -->
+  <section class="dir-card">
+    <div class="dir-head">
+      <div class="dir-title">
+        <span class="dir-badge badge-b">B</span>
+        <span>Swiss Transit Ribbon · 瑞士亮色磨砂标尺</span>
+      </div>
+      <span class="dir-sub">亮色磨砂雪花玻璃配分格标尺，与深色编辑器高反差，适配外接无刘海屏</span>
+    </div>
+
+    <div class="state-grid" data-grid>
+      <!-- B1: Idle -->
+      <div class="state-cell" data-state="idle">
+        <div class="cell-label"><span>空闲态 · 贴边微光细线</span><span>2px 屏幕顶缘</span></div>
+        <div class="stage stage-b">
+          <div class="menubar menubar-light">
+            <div class="menubar-left"><span>Editor</span><span>File</span><span>Edit</span></div>
+            <div class="menubar-right"><span class="tnum">10:42</span></div>
+          </div>
+          <div class="b-idle-edge"></div>
+          <div class="b-idle-note">菜单栏下缘一条 2px 钴蓝细线，不依赖物理刘海</div>
+        </div>
+      </div>
+
+      <!-- B2: Active -->
+      <div class="state-cell" data-state="active">
+        <div class="cell-label">
+          <span>推进态 · 分格标尺与子代理</span>
+          <button class="cell-action" data-toggle-target="b-drawer">展开/收起</button>
+        </div>
+        <div class="stage stage-b">
+          <div class="menubar menubar-light">
+            <div class="menubar-left"><span>Editor</span><span>File</span></div>
+            <div class="menubar-right"><span class="tnum">10:42</span></div>
+          </div>
+          <div class="b-ribbon" data-toggle-target="b-drawer" title="点击展开或收起子代理">
+            <span class="b-title">auth-refactor</span>
+            <div class="b-segs" aria-label="60%">
+              <span class="b-seg on"></span><span class="b-seg on"></span><span class="b-seg on"></span><span class="b-seg on"></span><span class="b-seg on"></span><span class="b-seg on"></span><span class="b-seg"></span><span class="b-seg"></span><span class="b-seg"></span><span class="b-seg"></span>
+            </div>
+            <span class="b-eta tnum">~3-6m</span>
+          </div>
+
+          <div class="b-card collapsible" id="b-drawer">
+            <div class="b-row">
+              <div class="b-row-line">
+                <span class="b-title">auth-refactor</span>
+                <span class="b-meta">Running unit tests</span>
+                <span class="b-eta tnum">~3-6m</span>
+              </div>
+              <div class="b-sub">
+                <div class="b-sub-line">
+                  <span>test-runner</span>
+                  <div class="b-segs">
+                    <span class="b-seg on" style="width:7px;height:5px"></span><span class="b-seg on" style="width:7px;height:5px"></span><span class="b-seg on" style="width:7px;height:5px"></span><span class="b-seg on" style="width:7px;height:5px"></span><span class="b-seg on" style="width:7px;height:5px"></span><span class="b-seg on" style="width:7px;height:5px"></span><span class="b-seg on" style="width:7px;height:5px"></span><span class="b-seg" style="width:7px;height:5px"></span>
+                  </div>
+                  <span class="tnum">~1-2m</span>
+                </div>
+                <div class="b-sub-line">
+                  <span>type-check</span>
+                  <div class="b-segs">
+                    <span class="b-seg on" style="width:7px;height:5px"></span><span class="b-seg on" style="width:7px;height:5px"></span><span class="b-seg on" style="width:7px;height:5px"></span><span class="b-seg on" style="width:7px;height:5px"></span><span class="b-seg" style="width:7px;height:5px"></span><span class="b-seg" style="width:7px;height:5px"></span><span class="b-seg" style="width:7px;height:5px"></span><span class="b-seg" style="width:7px;height:5px"></span>
+                  </div>
+                  <span class="tnum">~2-4m</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- B3: Attention -->
+      <div class="state-cell" data-state="attention">
+        <div class="cell-label">
+          <span>等待确认 / 刚完成 · 瑞士朱红信号旗</span>
+          <button class="cell-action" data-pulse="b-alert">模拟弹出</button>
+        </div>
+        <div class="stage stage-b">
+          <div class="menubar menubar-light">
+            <div class="menubar-left"><span>Editor</span><span>File</span></div>
+            <div class="menubar-right"><span class="tnum">10:42</span></div>
+          </div>
+          <div class="b-alert" id="b-alert">
+            <div class="b-alert-flag"></div>
+            <div class="b-alert-body">
+              <div>
+                <div class="b-title">fix-sqlite-lock</div>
+                <div class="b-meta">Waiting for approval</div>
+              </div>
+              <span class="b-review-btn">Review</span>
+            </div>
+          </div>
+          <div class="b-done-card">
+            <span><strong>lint-api</strong> · Completed</span>
+            <span class="b-meta">12s ago</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- B4: Anomalies -->
+      <div class="state-cell" data-state="anomaly">
+        <div class="cell-label"><span>异常态 · 斜纹回退格 & 灰蓝停滞格</span><span>一眼读懂</span></div>
+        <div class="stage stage-b">
+          <div class="menubar menubar-light">
+            <div class="menubar-left"><span>Editor</span><span>File</span></div>
+            <div class="menubar-right"><span class="tnum">10:42</span></div>
+          </div>
+          <div class="b-card" style="margin-top:2px">
+            <div class="b-row">
+              <div class="b-row-line">
+                <span class="b-title">migrate-schema</span>
+                <span class="b-meta tnum">Scope expanded · ~6-10m</span>
+              </div>
+              <div class="b-segs">
+                <span class="b-seg on"></span><span class="b-seg on"></span><span class="b-seg on"></span><span class="b-seg on"></span><span class="b-seg backtrack"></span><span class="b-seg backtrack"></span><span class="b-seg backtrack"></span><span class="b-seg"></span><span class="b-seg"></span><span class="b-seg"></span>
+              </div>
+            </div>
+            <div class="b-row">
+              <div class="b-row-line">
+                <span class="b-title">run-e2e-suite</span>
+                <span class="b-meta tnum" style="font-weight:600;color:#475569">Stalled 4m</span>
+              </div>
+              <div class="b-segs">
+                <span class="b-seg stall"></span><span class="b-seg stall"></span><span class="b-seg stall"></span><span class="b-seg stall"></span><span class="b-seg stall"></span><span class="b-seg stall"></span><span class="b-seg"></span><span class="b-seg"></span><span class="b-seg"></span><span class="b-seg"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- DIRECTION C -->
+  <section class="dir-card">
+    <div class="dir-head">
+      <div class="dir-title">
+        <span class="dir-badge badge-c">C</span>
+        <span>Machined Titanium Tape · 阳极钛金精密滑轨</span>
+      </div>
+      <span class="dir-sub">Braun / Leica 物理仪表语言，刻度游标配平行子代理纤轨与航空琥珀指示灯</span>
+    </div>
+
+    <div class="state-grid" data-grid>
+      <!-- C1: Idle -->
+      <div class="state-cell" data-state="idle">
+        <div class="cell-label"><span>空闲态 · 阳极金属泊位唇边</span><span>6px 顶缘卡扣</span></div>
+        <div class="stage stage-c">
+          <div class="menubar menubar-dark">
+            <div class="menubar-left"><span>Editor</span><span>File</span><span>Edit</span></div>
+            <div class="menubar-right"><span class="tnum">10:42</span></div>
+          </div>
+          <div class="c-idle-lip"><span class="c-idle-slit"></span></div>
+          <div class="c-idle-note">休眠时贴合屏幕顶缘为一道精密金属唇边，悬停即滑出</div>
+        </div>
+      </div>
+
+      <!-- C2: Active -->
+      <div class="state-cell" data-state="active">
+        <div class="cell-label">
+          <span>推进态 · 游标刻度 + 平行纤轨</span>
+          <button class="cell-action" data-toggle-target="c-drawer">展开/收起</button>
+        </div>
+        <div class="stage stage-c">
+          <div class="menubar menubar-dark">
+            <div class="menubar-left"><span>Editor</span><span>File</span></div>
+            <div class="menubar-right"><span class="tnum">10:42</span></div>
+          </div>
+          <div class="c-shell" data-toggle-target="c-drawer" style="cursor:pointer" title="点击展开或收起子代理">
+            <div class="c-well" style="gap:4px">
+              <div style="display:flex;align-items:center;justify-content:space-between;font-size:11px">
+                <span class="c-mono" style="font-weight:600">auth-refactor</span>
+                <span style="font-size:10px;color:#9ca3af">Running unit tests</span>
+                <span class="c-mono" style="font-weight:600">~3-6m</span>
+              </div>
+              <div class="c-vernier-wrap">
+                <div class="c-vernier-track"><div class="c-vernier-bar" style="width:55%"></div></div>
+                <div class="c-ticks"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="c-shell collapsible" id="c-drawer" style="margin-top:8px">
+            <div class="c-well">
+              <div class="c-fiber-row">
+                <span class="c-mono">test-runner</span>
+                <div class="c-fiber-track"><div class="c-fiber-fill" style="width:76%"></div></div>
+              </div>
+              <div class="c-fiber-row">
+                <span class="c-mono">type-check</span>
+                <div class="c-fiber-track"><div class="c-fiber-fill" style="width:58%"></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- C3: Attention -->
+      <div class="state-cell" data-state="attention">
+        <div class="cell-label">
+          <span>等待确认 / 刚完成 · 物理指示灯 + 键帽</span>
+          <button class="cell-action" data-pulse="c-alert">模拟弹出</button>
+        </div>
+        <div class="stage stage-c">
+          <div class="menubar menubar-dark">
+            <div class="menubar-left"><span>Editor</span><span>File</span></div>
+            <div class="menubar-right"><span class="tnum">10:42</span></div>
+          </div>
+          <div class="c-shell" id="c-alert">
+            <div class="c-well" style="flex-direction:row;align-items:center;justify-content:space-between;gap:8px">
+              <div style="display:flex;align-items:center;gap:8px;min-width:0">
+                <span class="c-led"></span>
+                <div style="min-width:0">
+                  <div class="c-mono" style="font-size:11px;font-weight:600;color:#f4f5f7">fix-sqlite-lock</div>
+                  <div style="font-size:10px;color:#9ca3af">Needs approval</div>
+                </div>
+              </div>
+              <span class="c-keycap">Focus</span>
+            </div>
+          </div>
+          <div class="c-shell" style="margin-top:8px">
+            <div class="c-well" style="flex-direction:row;align-items:center;justify-content:space-between;padding:5px 9px;font-size:10.5px">
+              <span class="c-mono"><span style="color:#4ade80">●</span> lint-api · Done</span>
+              <span class="c-mono" style="color:#9ca3af">12s</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- C4: Anomalies -->
+      <div class="state-cell" data-state="anomaly">
+        <div class="cell-label"><span>异常态 · 机械回退游标括号 & 警示斜纹</span><span>硬核直读</span></div>
+        <div class="stage stage-c">
+          <div class="menubar menubar-dark">
+            <div class="menubar-left"><span>Editor</span><span>File</span></div>
+            <div class="menubar-right"><span class="tnum">10:42</span></div>
+          </div>
+          <div class="c-shell">
+            <div class="c-well">
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px">
+                <span class="c-mono">build-cache</span>
+                <span class="c-mono" style="color:#cbd5e1">Scope + · 45% ← 70%</span>
+              </div>
+              <div class="c-bracket">
+                <div class="c-bracket-row">
+                  <div class="c-bracket-fill"></div>
+                  <div class="c-bracket-line"></div>
+                </div>
+                <div class="c-ticks" style="width:100%"></div>
+              </div>
+              <div class="divider-thin"></div>
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px">
+                <span class="c-mono">run-e2e-suite</span>
+                <span class="c-mono" style="color:#f59e0b">Stalled 4m</span>
+              </div>
+              <div class="c-vernier-wrap" style="height:12px">
+                <div class="c-stall-bar"></div>
+                <div class="c-ticks"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+  const buttons = document.querySelectorAll('.seg-btn');
+  const grids = document.querySelectorAll('[data-grid]');
+  const cells = document.querySelectorAll('.state-cell');
+
+  buttons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const view = btn.dataset.view;
+      buttons.forEach((b) => b.classList.toggle('active', b === btn));
+      grids.forEach((g) => g.classList.toggle('single-mode', view !== 'all'));
+      cells.forEach((c) => {
+        const show = view === 'all' || c.dataset.state === view;
+        c.classList.toggle('hidden', !show);
+      });
+    });
+  });
+
+  document.querySelectorAll('[data-toggle-target]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const target = document.getElementById(el.dataset.toggleTarget);
+      if (target) target.classList.toggle('collapsed');
+    });
+  });
+
+  document.querySelectorAll('[data-pulse]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = document.getElementById(btn.dataset.pulse);
+      if (!target) return;
+      target.classList.remove('pulse-ring');
+      void target.offsetWidth;
+      target.classList.add('pulse-ring');
+    });
+  });
+</script>
+</body>
+</html>

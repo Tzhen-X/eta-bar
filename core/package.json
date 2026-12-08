@@ -1,0 +1,39 @@
+{
+  "name": "eta-bar-core",
+  "version": "0.2.0",
+  "description": "Zero-dependency MCP server, rough ETA/stall engine, and read-only T3 snapshot CLI for eta-bar.",
+  "type": "module",
+  "license": "MIT",
+  "author": "eta-bar contributors",
+  "keywords": [
+    "mcp",
+    "ai-agent",
+    "progress-bar",
+    "eta",
+    "coding-agent",
+    "hud"
+  ],
+  "files": [
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Tzhen-X/eta-bar.git",
+    "directory": "core"
+  },
+  "homepage": "https://github.com/Tzhen-X/eta-bar#readme",
+  "bugs": {
+    "url": "https://github.com/Tzhen-X/eta-bar/issues"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "bin": {
+    "eta-bar": "./src/cli.mjs"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
