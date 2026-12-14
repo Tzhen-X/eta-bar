@@ -5,7 +5,7 @@ import Foundation
 import SwiftUI
 import Testing
 
-@Suite("Urgency Ordering, Host Read-Sync & Peak Tracking")
+@Suite("Urgency Ordering, Host Read-Sync & Peak Tracking", .serialized)
 struct TaskOrderingAndAttentionTests {
     @Test("Compact Pill strictly picks highest-urgency task: waiting_user > stalled > unviewed failed > working > unviewed done")
     func compactUrgencyPrecedence() {
