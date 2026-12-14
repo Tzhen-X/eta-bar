@@ -232,7 +232,111 @@ public static class TaskOrdering
         }
         return false;
     }
+
+    /// <summary>
+    /// Default maximum number of subagent rows shown per task before folding into a toggleable summary row.
+    /// </summary>
+    public const int DefaultMaxVisibleSubagents = 4;
+
+    /// <summary>
+    /// Urgency tier for subagent rows matching <c>core/src/eta-engine.mjs</c>:
+    /// <c>waiting_user</c> (0) &gt; <c>working</c> (1) &gt; <c>waiting_background</c> (2) &gt; <c>failed</c>/<c>interrupted</c> (3) &gt; <c>done</c> (4).
+    /// </summary>
+    public static int SubagentUrgencyRank(SubagentSnapshot subagent) => subagent.Status switch
+    {
+        TaskStatus.WaitingUser => 0,
+        TaskStatus.Working => 1,
+        TaskStatus.WaitingBackground => 2,
+        TaskStatus.Failed or TaskStatus.Interrupted => 3,
+        TaskStatus.Done => 4,
+        _ => 4
+    };
+
+    /// <summary>
+    /// Build a bounded, urgency-ordered display plan for a task's subagent list.
+    /// Keeps the top <paramref name="maxVisible"/> highest-urgency subagents visible by default and aggregates
+    /// the rest into status buckets so large multi-agent runs never bury active subagents or overflow HUD height.
+    /// </summary>
+    public static SubagentDisplayPlan BuildSubagentDisplayPlan(
+        IReadOnlyList<SubagentSnapshot> subagents,
+        bool isExpandedAll = false,
+        int maxVisible = DefaultMaxVisibleSubagents)
+    {
+        var limit = Math.Max(1, maxVisible);
+        var ordered = subagents
+            .Select((item, index) => (item, index))
+            .OrderBy(pair => SubagentUrgencyRank(pair.item))
+            .ThenBy(pair => pair.index)
+            .Select(pair => pair.item)
+            .ToList();
+
+        var canToggle = ordered.Count > limit;
+        if (isExpandedAll || !canToggle)
+        {
+            return new SubagentDisplayPlan(
+                Visible: ordered,
+                TotalCount: ordered.Count,
+                HiddenCount: 0,
+                HiddenWaitingCount: 0,
+                HiddenActiveCount: 0,
+                HiddenFailedCount: 0,
+                HiddenDoneCount: 0,
+                CanToggle: canToggle,
+                IsExpandedAll: isExpandedAll && canToggle);
+        }
+
+        var visible = ordered.Take(limit).ToList();
+        var waiting = 0;
+        var active = 0;
+        var failed = 0;
+        var done = 0;
+        for (var i = limit; i < ordered.Count; i++)
+        {
+            switch (ordered[i].Status)
+            {
+                case TaskStatus.WaitingUser:
+                    waiting++;
+                    break;
+                case TaskStatus.Working:
+                case TaskStatus.WaitingBackground:
+                    active++;
+                    break;
+                case TaskStatus.Failed:
+                case TaskStatus.Interrupted:
+                    failed++;
+                    break;
+                case TaskStatus.Done:
+                    done++;
+                    break;
+            }
+        }
+
+        return new SubagentDisplayPlan(
+            Visible: visible,
+            TotalCount: ordered.Count,
+            HiddenCount: ordered.Count - limit,
+            HiddenWaitingCount: waiting,
+            HiddenActiveCount: active,
+            HiddenFailedCount: failed,
+            HiddenDoneCount: done,
+            CanToggle: true,
+            IsExpandedAll: false);
+    }
 }
+
+/// <summary>
+/// Folded or expanded subagent presentation slice for a single task row.
+/// </summary>
+public sealed record SubagentDisplayPlan(
+    IReadOnlyList<SubagentSnapshot> Visible,
+    int TotalCount,
+    int HiddenCount,
+    int HiddenWaitingCount,
+    int HiddenActiveCount,
+    int HiddenFailedCount,
+    int HiddenDoneCount,
+    bool CanToggle,
+    bool IsExpandedAll);
 
 /// <summary>
 /// Tracks the highest observed percent per active task so <c>eta.scopeExpanded</c> can render an honest peak tick.

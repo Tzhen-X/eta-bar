@@ -690,3 +690,94 @@ test("M8: t3-adapter strips ANSI and control chars from titles and plan steps wh
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("t3-adapter drops stale terminal lineage subagents from earlier runs while keeping active and current-run children", async (t) => {
+  const DatabaseSync = await loadDatabaseSync();
+  if (!DatabaseSync) {
+    t.skip("read-only node:sqlite unavailable on this Node runtime");
+    return;
+  }
+
+  const dir = mkdtempSync(join(tmpdir(), "eta-bar-t3-lineage-stale-"));
+  const dbPath = join(dir, "statev2.sqlite");
+  try {
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE orchestration_v2_projection_threads (
+        thread_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        default_provider TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        archived_at TEXT,
+        deleted_at TEXT,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE orchestration_v2_projection_runs (
+        run_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        provider TEXT NOT NULL,
+        provider_instance_id TEXT,
+        status TEXT NOT NULL,
+        requested_at TEXT NOT NULL,
+        completed_at TEXT,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE orchestration_v2_projection_subagents (
+        subagent_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        run_id TEXT,
+        node_id TEXT,
+        provider TEXT,
+        child_thread_id TEXT,
+        status TEXT NOT NULL,
+        started_at TEXT,
+        completed_at TEXT,
+        updated_at TEXT,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE orchestration_v2_projection_plans (
+        plan_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        run_id TEXT,
+        node_id TEXT,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE orchestration_v2_projection_runtime_requests (
+        request_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        node_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        resolved_at TEXT,
+        payload_json TEXT NOT NULL
+      );
+
+      INSERT INTO orchestration_v2_projection_threads VALUES
+        ('p-main', 'p1', 'Long swarm thread', 'antigravity', '2026-12-14T01:00:00.000Z', '2026-12-14T08:05:00.000Z', NULL, NULL, '{"lineage":null}'),
+        ('c-old-done', 'p1', 'Old turn done child', 'antigravity', '2026-12-14T01:01:00.000Z', '2026-12-14T01:05:00.000Z', NULL, NULL, '{"lineage":{"parentThreadId":"p-main","relationshipToParent":"subagent"}}'),
+        ('c-old-still-working', 'p1', 'Carryover active child', 'antigravity', '2026-12-14T01:02:00.000Z', '2026-12-14T01:06:00.000Z', NULL, NULL, '{"lineage":{"parentThreadId":"p-main","relationshipToParent":"subagent"}}'),
+        ('c-new-done', 'p1', 'Current turn done child', 'antigravity', '2026-12-14T08:01:00.000Z', '2026-12-14T08:04:00.000Z', NULL, NULL, '{"lineage":{"parentThreadId":"p-main","relationshipToParent":"subagent"}}');
+
+      INSERT INTO orchestration_v2_projection_runs VALUES
+        ('r-1', 'p-main', 1, 'antigravity', NULL, 'completed', '2026-12-14T01:00:00.000Z', '2026-12-14T01:10:00.000Z', '{}'),
+        ('r-2', 'p-main', 2, 'antigravity', NULL, 'running', '2026-12-14T08:00:00.000Z', NULL, '{}'),
+        ('r-c-old-done', 'c-old-done', 1, 'antigravity', NULL, 'completed', '2026-12-14T01:01:00.000Z', '2026-12-14T01:05:00.000Z', '{}'),
+        ('r-c-old-working', 'c-old-still-working', 1, 'antigravity', NULL, 'running', '2026-12-14T01:02:00.000Z', NULL, '{}'),
+        ('r-c-new-done', 'c-new-done', 1, 'antigravity', NULL, 'completed', '2026-12-14T08:01:00.000Z', '2026-12-14T08:04:00.000Z', '{}');
+    `);
+    db.close();
+
+    const projections = await readT3Projections({ dbPath });
+    assert.equal(projections.length, 1);
+    const subIds = projections[0].subagents.map((s) => s.id).sort();
+    assert.deepEqual(subIds, ["c-new-done", "c-old-still-working"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

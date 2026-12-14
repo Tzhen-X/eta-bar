@@ -459,6 +459,172 @@ public sealed class HudViewModelAndSettingsTests
         });
     }
 
+    [Fact]
+    public void ViewModelTracksExpandedSubagentsAndHudRootCapsHeightWithDenseSubagents()
+    {
+        RunOnStaThread(() =>
+        {
+            var settings = new SettingsStore(inMemoryOnly: true);
+            var t0 = DemoFixtures.ReferenceNowDate;
+
+            var shortSnapshot = new EtaSnapshot
+            {
+                SchemaVersion = 1,
+                GeneratedAt = SnapshotDateParser.FormatIso8601(t0),
+                Tasks = new[]
+                {
+                    new TaskSnapshot
+                    {
+                        Id = "short-task",
+                        Title = "Short task",
+                        Status = TaskStatus.Working,
+                        Percent = 60,
+                        Stage = "Running unit tests",
+                        Eta = new EtaEstimate { Label = "~2-4m", MinMinutes = 2, MaxMinutes = 4 },
+                        UpdatedAt = SnapshotDateParser.FormatIso8601(t0),
+                        Subagents = new[]
+                        {
+                            new SubagentSnapshot
+                            {
+                                Id = "s-1",
+                                Title = "worker-1",
+                                Agent = "codex",
+                                Status = TaskStatus.Working,
+                                Percent = 50
+                            }
+                        }
+                    }
+                }
+            };
+
+            using var shortVm = new HudViewModel(
+                settings,
+                shortSnapshot,
+                initialPresentationMode: HudPresentationMode.Expanded,
+                useSnapshotTimestampForExpiry: true,
+                initialLanguage: AppLanguage.English);
+            var shortHud = new HudRootControl(shortVm, animateIndeterminate: false, autoSubscribe: false);
+            shortHud.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            Assert.InRange(shortHud.DesiredSize.Height, 80, 260);
+
+            var manySubagents = Enumerable.Range(0, 100)
+                .Select(i => new SubagentSnapshot
+                {
+                    Id = $"sub-{i}",
+                    Title = $"worker-{i}",
+                    Agent = "antigravity",
+                    Status = i < 6 ? TaskStatus.Working : (i < 9 ? TaskStatus.Failed : TaskStatus.Done),
+                    Percent = i < 6 ? 55 : (i < 9 ? null : 100)
+                })
+                .ToArray();
+
+            var denseSnapshot = new EtaSnapshot
+            {
+                SchemaVersion = 1,
+                GeneratedAt = SnapshotDateParser.FormatIso8601(t0),
+                Tasks = new[]
+                {
+                    new TaskSnapshot
+                    {
+                        Id = "dense-task",
+                        Title = "Multi-agent research campaign",
+                        Status = TaskStatus.Working,
+                        Percent = 91,
+                        Stage = "Synthesizing results",
+                        Eta = new EtaEstimate { Label = "~3-6m", MinMinutes = 3, MaxMinutes = 6 },
+                        UpdatedAt = SnapshotDateParser.FormatIso8601(t0),
+                        Subagents = manySubagents
+                    }
+                }
+            };
+
+            using var denseVm = new HudViewModel(
+                settings,
+                denseSnapshot,
+                initialPresentationMode: HudPresentationMode.Expanded,
+                useSnapshotTimestampForExpiry: true,
+                initialLanguage: AppLanguage.SimplifiedChinese);
+
+            Assert.False(denseVm.IsShowingAllSubagents("dense-task"));
+            var denseHud = new HudRootControl(denseVm, animateIndeterminate: false, autoSubscribe: true);
+            denseHud.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            Assert.True(denseHud.DesiredSize.Height <= DesignTokens.ExpandedMaxHeight + 4);
+            Assert.NotNull(FindFirstLogicalDescendant<System.Windows.Controls.ScrollViewer>(denseHud));
+
+            // Expand all 100 subagents: ScrollViewer must still cap total card height cleanly.
+            denseVm.ToggleShowAllSubagents("dense-task");
+            Assert.True(denseVm.IsShowingAllSubagents("dense-task"));
+            denseHud.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            Assert.InRange(denseHud.DesiredSize.Height, DesignTokens.ExpandedMaxHeight - 10, DesignTokens.ExpandedMaxHeight + 4);
+
+            // Snapshot update keeping dense-task preserves expanded state; removing it prunes stale ID.
+            denseVm.ApplyLiveSnapshot(denseSnapshot, t0.AddSeconds(2));
+            Assert.True(denseVm.IsShowingAllSubagents("dense-task"));
+
+            // Pinned waiting_user banners must sit OUTSIDE the non-waiting ScrollViewer and keep total card height capped.
+            var waitingTasks = Enumerable.Range(0, 6)
+                .Select(idx => new TaskSnapshot
+                {
+                    Id = $"wait-{idx}",
+                    Title = $"approval-{idx}",
+                    Status = TaskStatus.WaitingUser,
+                    Stage = "Needs confirmation",
+                    NeedsAttention = true,
+                    UpdatedAt = SnapshotDateParser.FormatIso8601(t0.AddSeconds(3))
+                })
+                .ToArray();
+            var mixedSnapshot = new EtaSnapshot
+            {
+                SchemaVersion = 1,
+                GeneratedAt = SnapshotDateParser.FormatIso8601(t0.AddSeconds(3)),
+                Tasks = new[] { waitingTasks[0] }.Concat(denseSnapshot.Tasks).ToArray()
+            };
+            denseVm.ApplyLiveSnapshot(mixedSnapshot, t0.AddSeconds(3));
+            denseHud.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            Assert.True(denseHud.DesiredSize.Height <= DesignTokens.ExpandedMaxHeight + 4);
+
+            var scrollViewers = FindAllLogicalDescendants<System.Windows.Controls.ScrollViewer>(denseHud);
+            Assert.Equal(2, scrollViewers.Count);
+            // Row 1 ScrollViewer holds WaitingBannerControl; Row 2 ScrollViewer holds TaskRowControl (strictly separated).
+            Assert.NotNull(FindFirstLogicalDescendant<WaitingBannerControl>(scrollViewers[0]));
+            Assert.Null(FindFirstLogicalDescendant<TaskRowControl>(scrollViewers[0]));
+            Assert.Null(FindFirstLogicalDescendant<WaitingBannerControl>(scrollViewers[1]));
+            Assert.NotNull(FindFirstLogicalDescendant<TaskRowControl>(scrollViewers[1]));
+
+            // Even 6 waiting banners + 100 expanded subagents stay strictly capped at ExpandedMaxHeight.
+            var extremeSnapshot = new EtaSnapshot
+            {
+                SchemaVersion = 1,
+                GeneratedAt = SnapshotDateParser.FormatIso8601(t0.AddSeconds(3)),
+                Tasks = waitingTasks.Concat(denseSnapshot.Tasks).ToArray()
+            };
+            denseVm.ApplyLiveSnapshot(extremeSnapshot, t0.AddSeconds(3));
+            denseHud.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            Assert.True(denseHud.DesiredSize.Height <= DesignTokens.ExpandedMaxHeight + 4);
+
+            denseVm.ApplyLiveSnapshot(EtaSnapshot.Empty(t0.AddSeconds(4)), t0.AddSeconds(4));
+            Assert.False(denseVm.IsShowingAllSubagents("dense-task"));
+            denseHud.Detach();
+        });
+    }
+
+    private static List<T> FindAllLogicalDescendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        var results = new List<T>();
+        foreach (var child in LogicalTreeHelper.GetChildren(root))
+        {
+            if (child is T match)
+            {
+                results.Add(match);
+            }
+            if (child is DependencyObject dep)
+            {
+                results.AddRange(FindAllLogicalDescendants<T>(dep));
+            }
+        }
+        return results;
+    }
+
     private static T? FindFirstLogicalDescendant<T>(DependencyObject root) where T : DependencyObject
     {
         foreach (var child in LogicalTreeHelper.GetChildren(root))

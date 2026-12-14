@@ -285,7 +285,7 @@ public sealed class SettingsViewControl : Grid, IDisposable
             Margin = new Thickness(6, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
             Child = CeramicPrimitives.CreateTextBlock(
-                "v0.2.0",
+                "v0.2.1",
                 fontSize: 10.5,
                 fontWeight: FontWeights.Medium,
                 foreground: DesignTokens.InkSecondaryBrush,

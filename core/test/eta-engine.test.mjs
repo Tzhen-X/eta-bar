@@ -525,3 +525,38 @@ test("M7 & M8: evaluateTaskEta guards out-of-range timestamps and strips ANSI/co
   assert.equal(result.cwd, "/tmp/keep raw cwd");
   assert.equal(result.threadId, "thread-raw-id");
 });
+
+test("evaluateTaskEta sorts subagents by urgency (waiting_user > working > waiting_background > failed > done) then recency", () => {
+  const result = evaluateTaskEta(
+    {
+      id: "task-many-subagents",
+      title: "Swarm research",
+      status: "working",
+      startedAt: new Date(T0).toISOString(),
+      updatedAt: new Date(T0 + 60_000).toISOString(),
+      subagents: [
+        { id: "s-done-old", title: "Done old", status: "done", updatedAt: new Date(T0 + 10_000).toISOString() },
+        { id: "s-done-new", title: "Done new", status: "done", updatedAt: new Date(T0 + 50_000).toISOString() },
+        { id: "s-failed", title: "Failed", status: "failed", updatedAt: new Date(T0 + 20_000).toISOString() },
+        { id: "s-working-old", title: "Working old", status: "working", updatedAt: new Date(T0 + 15_000).toISOString() },
+        { id: "s-working-new", title: "Working new", status: "working", updatedAt: new Date(T0 + 55_000).toISOString() },
+        { id: "s-bg", title: "Waiting bg", status: "waiting_background", updatedAt: new Date(T0 + 30_000).toISOString() },
+        { id: "s-wait-user", title: "Waiting user", status: "waiting_user", updatedAt: new Date(T0 + 5_000).toISOString() },
+      ],
+    },
+    { nowMs: T0 + 60_000 },
+  );
+
+  assert.deepEqual(
+    result.subagents.map((s) => s.id),
+    [
+      "s-wait-user",
+      "s-working-new",
+      "s-working-old",
+      "s-bg",
+      "s-failed",
+      "s-done-new",
+      "s-done-old",
+    ],
+  );
+});

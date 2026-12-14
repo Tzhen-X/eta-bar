@@ -249,7 +249,9 @@ public sealed class TaskRowControl : Border
         DateTimeOffset? snapshotGeneratedAt,
         ResolvedLanguage language,
         bool animateIndeterminate,
-        Action onOpen)
+        Action onOpen,
+        bool isShowingAllSubagents = false,
+        Action? onToggleShowAllSubagents = null)
     {
         CornerRadius = new CornerRadius(8);
         Background = System.Windows.Media.Brushes.Transparent;
@@ -368,22 +370,30 @@ public sealed class TaskRowControl : Border
         };
         stack.Children.Add(bar);
 
-        // Subagents
+        // Subagents (urgency-sorted and folded beyond 4 rows unless explicitly expanded)
         if (task.Subagents.Count > 0)
         {
+            var plan = TaskOrdering.BuildSubagentDisplayPlan(task.Subagents, isShowingAllSubagents);
             var subList = new StackPanel
             {
                 Margin = new Thickness(DesignTokens.TaskContentIndent + 2, 9, 0, 0)
             };
 
-            for (var i = 0; i < task.Subagents.Count; i++)
+            for (var i = 0; i < plan.Visible.Count; i++)
             {
-                var subRow = CreateSubagentRow(task.Subagents[i], language, animateIndeterminate);
+                var subRow = CreateSubagentRow(plan.Visible[i], language, animateIndeterminate);
                 if (i > 0)
                 {
                     subRow.Margin = new Thickness(0, 7, 0, 0);
                 }
                 subList.Children.Add(subRow);
+            }
+
+            if (plan.CanToggle)
+            {
+                var toggleRow = CreateSubagentFoldToggleRow(plan, language, onToggleShowAllSubagents);
+                toggleRow.Margin = new Thickness(0, 7, 0, 0);
+                subList.Children.Add(toggleRow);
             }
 
             stack.Children.Add(subList);
@@ -462,6 +472,74 @@ public sealed class TaskRowControl : Border
         Grid.SetColumn(body, 1);
         outer.Children.Add(body);
         return outer;
+    }
+
+    private static Border CreateSubagentFoldToggleRow(
+        SubagentDisplayPlan plan,
+        ResolvedLanguage language,
+        Action? onToggle)
+    {
+        var labelText = plan.IsExpandedAll
+            ? L10n.CollapseSubagentsLabel(language)
+            : L10n.HiddenSubagentsSummary(plan, language);
+        var glyph = plan.IsExpandedAll ? "▾" : "▸";
+
+        var glyphBlock = CeramicPrimitives.CreateTextBlock(
+            glyph,
+            fontSize: 10.5,
+            fontWeight: FontWeights.SemiBold,
+            foreground: DesignTokens.InkSecondaryBrush);
+        glyphBlock.VerticalAlignment = VerticalAlignment.Center;
+        glyphBlock.Margin = new Thickness(0, 0, 5, 0);
+
+        var textBlock = CeramicPrimitives.CreateTextBlock(
+            labelText,
+            fontSize: 11.0,
+            fontWeight: FontWeights.Medium,
+            foreground: DesignTokens.InkSecondaryBrush,
+            tabularDigits: true,
+            singleLineEllipsis: true);
+        textBlock.VerticalAlignment = VerticalAlignment.Center;
+
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(glyphBlock, 0);
+        Grid.SetColumn(textBlock, 1);
+        row.Children.Add(glyphBlock);
+        row.Children.Add(textBlock);
+
+        var hoverBg = DesignTokens.WithOpacity(System.Windows.Media.Colors.White, 0.06);
+        var border = new Border
+        {
+            CornerRadius = new CornerRadius(5),
+            Background = System.Windows.Media.Brushes.Transparent,
+            Padding = new Thickness(4, 2, 4, 2),
+            Cursor = WpfCursors.Hand,
+            Tag = "SubagentFoldToggle",
+            Child = row
+        };
+
+        border.MouseEnter += (_, _) =>
+        {
+            border.Background = hoverBg;
+            glyphBlock.Foreground = DesignTokens.InkSubtleLightBrush;
+            textBlock.Foreground = DesignTokens.InkSubtleLightBrush;
+        };
+        border.MouseLeave += (_, _) =>
+        {
+            border.Background = System.Windows.Media.Brushes.Transparent;
+            glyphBlock.Foreground = DesignTokens.InkSecondaryBrush;
+            textBlock.Foreground = DesignTokens.InkSecondaryBrush;
+        };
+        border.MouseLeftButtonDown += (_, e) => e.Handled = true;
+        border.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            onToggle?.Invoke();
+        };
+
+        return border;
     }
 
     private static string GetSubtitleText(TaskSnapshot task, ResolvedLanguage language)

@@ -1,6 +1,6 @@
 # eta-bar macOS Companion (`macos/`)
 
-Native macOS SwiftUI + AppKit companion (`v0.2.0`) implementing the **Obsidian Ceramic** specification in [../docs/DESIGN.md](../docs/DESIGN.md) against the `schemaVersion: 1` contract in [../docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).
+Native macOS SwiftUI + AppKit companion (`v0.2.1`) implementing the **Obsidian Ceramic** specification in [../docs/DESIGN.md](../docs/DESIGN.md) against the `schemaVersion: 1` contract in [../docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).
 
 ## Requirements
 

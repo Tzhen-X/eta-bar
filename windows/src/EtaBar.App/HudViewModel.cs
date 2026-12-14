@@ -16,6 +16,7 @@ public sealed class HudViewModel : INotifyPropertyChanged, IDisposable
     private readonly PeakProgressTracker _peakTracker;
     private readonly Dictionary<string, DateTimeOffset> _standaloneFirstSeenTerminal = new(StringComparer.Ordinal);
     private readonly HashSet<string> _knownWaitingTaskIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _expandedAllSubagentTaskIds = new(StringComparer.Ordinal);
 
     private readonly DispatcherTimer _transientAlertTimer;
     private readonly DispatcherTimer _standaloneExpiryTimer;
@@ -379,6 +380,18 @@ public sealed class HudViewModel : INotifyPropertyChanged, IDisposable
         return _peakTracker.PeakPercent(task);
     }
 
+    public bool IsShowingAllSubagents(string taskId) =>
+        _expandedAllSubagentTaskIds.Contains(taskId);
+
+    public void ToggleShowAllSubagents(string taskId)
+    {
+        if (!_expandedAllSubagentTaskIds.Add(taskId))
+        {
+            _expandedAllSubagentTaskIds.Remove(taskId);
+        }
+        RaiseAllDerivedChanged();
+    }
+
     public void ApplyLiveSnapshot(EtaSnapshot newSnapshot, DateTimeOffset? now = null)
     {
         ApplySnapshotInternal(newSnapshot, now);
@@ -398,6 +411,12 @@ public sealed class HudViewModel : INotifyPropertyChanged, IDisposable
         _referenceNow = effectiveNow;
         _snapshot = newSnapshot;
         _peakTracker.Ingest(newSnapshot.Tasks);
+
+        if (_expandedAllSubagentTaskIds.Count > 0)
+        {
+            var presentTaskIds = newSnapshot.Tasks.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+            _expandedAllSubagentTaskIds.IntersectWith(presentTaskIds);
+        }
 
         var currentStandaloneTerminalIds = newSnapshot.Tasks
             .Where(t => t.Status.IsTerminal() && t.SeenByUser is null && t.NeedsAttention)

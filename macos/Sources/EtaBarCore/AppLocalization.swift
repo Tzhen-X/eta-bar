@@ -75,4 +75,35 @@ public enum CoreStrings {
         let hours = minutes / 60
         return language == .simplifiedChinese ? "\(hours)小时前" : "\(hours)h ago"
     }
+
+    public static func hiddenSubagentsSummary(
+        _ plan: SubagentDisplayPlan,
+        in language: ResolvedLanguage
+    ) -> String {
+        var parts: [String] = []
+        if language == .simplifiedChinese {
+            if plan.hiddenWaitingCount > 0 { parts.append("\(plan.hiddenWaitingCount) 待确认") }
+            if plan.hiddenActiveCount > 0 { parts.append("\(plan.hiddenActiveCount) 运行中") }
+            if plan.hiddenFailedCount > 0 { parts.append("\(plan.hiddenFailedCount) 失败") }
+            if plan.hiddenDoneCount > 0 { parts.append("\(plan.hiddenDoneCount) 已完成") }
+            if parts.isEmpty {
+                return "还有 \(plan.hiddenCount) 个子任务"
+            }
+            return "还有 \(plan.hiddenCount) 个子任务（\(parts.joined(separator: " · "))）"
+        }
+
+        if plan.hiddenWaitingCount > 0 { parts.append("\(plan.hiddenWaitingCount) waiting") }
+        if plan.hiddenActiveCount > 0 { parts.append("\(plan.hiddenActiveCount) active") }
+        if plan.hiddenFailedCount > 0 { parts.append("\(plan.hiddenFailedCount) failed") }
+        if plan.hiddenDoneCount > 0 { parts.append("\(plan.hiddenDoneCount) done") }
+        let noun = plan.hiddenCount == 1 ? "subagent" : "subagents"
+        if parts.isEmpty {
+            return "+\(plan.hiddenCount) more \(noun)"
+        }
+        return "+\(plan.hiddenCount) more \(noun) (\(parts.joined(separator: ", ")))"
+    }
+
+    public static func collapseSubagentsLabel(in language: ResolvedLanguage) -> String {
+        language == .simplifiedChinese ? "收起子任务" : "Collapse subagents"
+    }
 }

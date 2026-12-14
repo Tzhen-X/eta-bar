@@ -206,6 +206,7 @@ public final class HudPanelController: NSObject, NSWindowDelegate {
                         _ = self.store.transientAlertTaskId
                         _ = self.store.isTransientDropOnly
                         _ = self.store.collapsedSubagentTaskIds
+                        _ = self.store.expandedAllSubagentTaskIds
                         _ = self.store.appLanguage
                     } onChange: {
                         continuation.yield()

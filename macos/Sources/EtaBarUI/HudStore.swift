@@ -124,8 +124,10 @@ public final class HudStore {
     /// True when the transient 5.0s drop banner woke the HUD from idle `autoHide` (settles to compact after 5s).
     public private(set) var isTransientDropOnly: Bool = false
 
-    /// Tracks expanded subagent rows in Notch popover mode (default expanded).
+    /// Tracks collapsed subagent sections in Notch popover mode (default expanded).
     public var collapsedSubagentTaskIds: Set<String> = []
+    /// Tracks tasks whose folded subagent list (> 4 rows) has been explicitly expanded to show all subagents.
+    public var expandedAllSubagentTaskIds: Set<String> = []
 
     /// Disables standalone 5.0s time cutoff when rendering deterministic static previews/fixtures.
     public let useSnapshotTimestampForExpiry: Bool
@@ -325,6 +327,18 @@ public final class HudStore {
         }
     }
 
+    public func isShowingAllSubagents(for taskId: String) -> Bool {
+        expandedAllSubagentTaskIds.contains(taskId)
+    }
+
+    public func toggleShowAllSubagents(for taskId: String) {
+        if expandedAllSubagentTaskIds.contains(taskId) {
+            expandedAllSubagentTaskIds.remove(taskId)
+        } else {
+            expandedAllSubagentTaskIds.insert(taskId)
+        }
+    }
+
     // MARK: - Actions
 
     public func stopTimers() {
@@ -343,6 +357,14 @@ public final class HudStore {
         self.referenceNow = effectiveNow
         self.snapshot = newSnapshot
         self.peakTracker.ingest(tasks: newSnapshot.tasks)
+
+        let presentTaskIds = Set(newSnapshot.tasks.map(\.id))
+        if !expandedAllSubagentTaskIds.isEmpty {
+            expandedAllSubagentTaskIds = expandedAllSubagentTaskIds.intersection(presentTaskIds)
+        }
+        if !collapsedSubagentTaskIds.isEmpty {
+            collapsedSubagentTaskIds = collapsedSubagentTaskIds.intersection(presentTaskIds)
+        }
 
         // Record first-seen timestamps for standalone MCP-only terminal tasks (`seenByUser == nil`)
         // so they auto-expire cleanly after 5.0s without leaving sticky badges.

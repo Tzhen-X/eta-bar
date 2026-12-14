@@ -164,6 +164,129 @@ public enum TaskOrdering {
         }
         return false
     }
+
+    /// Default maximum number of subagent rows shown per task before folding into a toggleable summary row.
+    public static let defaultMaxVisibleSubagents = 4
+
+    /// Urgency tier for subagent rows matching `core/src/eta-engine.mjs`:
+    /// `waiting_user` (0) > `working` (1) > `waiting_background` (2) > `failed`/`interrupted` (3) > `done` (4).
+    public static func subagentUrgencyRank(for subagent: SubagentSnapshot) -> Int {
+        switch subagent.status {
+        case .waitingUser:
+            return 0
+        case .working:
+            return 1
+        case .waitingBackground:
+            return 2
+        case .failed, .interrupted:
+            return 3
+        case .done:
+            return 4
+        }
+    }
+
+    /// Build a bounded, urgency-ordered display plan for a task's subagent list.
+    /// Keeps the top `maxVisible` highest-urgency subagents visible by default and aggregates the rest into
+    /// status buckets so large multi-agent runs never bury active subagents or blow out HUD height.
+    public static func subagentDisplayPlan(
+        for subagents: [SubagentSnapshot],
+        isExpandedAll: Bool = false,
+        maxVisible: Int = defaultMaxVisibleSubagents
+    ) -> SubagentDisplayPlan {
+        let limit = max(1, maxVisible)
+        let ordered = subagents
+            .enumerated()
+            .sorted { lhs, rhs in
+                let lhsRank = subagentUrgencyRank(for: lhs.element)
+                let rhsRank = subagentUrgencyRank(for: rhs.element)
+                if lhsRank != rhsRank {
+                    return lhsRank < rhsRank
+                }
+                return lhs.offset < rhs.offset
+            }
+            .map(\.element)
+
+        let canToggle = ordered.count > limit
+        if isExpandedAll || !canToggle {
+            return SubagentDisplayPlan(
+                visible: ordered,
+                totalCount: ordered.count,
+                hiddenCount: 0,
+                hiddenWaitingCount: 0,
+                hiddenActiveCount: 0,
+                hiddenFailedCount: 0,
+                hiddenDoneCount: 0,
+                canToggle: canToggle,
+                isExpandedAll: isExpandedAll && canToggle
+            )
+        }
+
+        let visible = Array(ordered.prefix(limit))
+        let hidden = ordered.dropFirst(limit)
+        var waiting = 0
+        var active = 0
+        var failed = 0
+        var done = 0
+        for item in hidden {
+            switch item.status {
+            case .waitingUser:
+                waiting += 1
+            case .working, .waitingBackground:
+                active += 1
+            case .failed, .interrupted:
+                failed += 1
+            case .done:
+                done += 1
+            }
+        }
+
+        return SubagentDisplayPlan(
+            visible: visible,
+            totalCount: ordered.count,
+            hiddenCount: hidden.count,
+            hiddenWaitingCount: waiting,
+            hiddenActiveCount: active,
+            hiddenFailedCount: failed,
+            hiddenDoneCount: done,
+            canToggle: true,
+            isExpandedAll: false
+        )
+    }
+}
+
+/// Folded or expanded subagent presentation slice for a single task row.
+public struct SubagentDisplayPlan: Sendable, Equatable {
+    public let visible: [SubagentSnapshot]
+    public let totalCount: Int
+    public let hiddenCount: Int
+    public let hiddenWaitingCount: Int
+    public let hiddenActiveCount: Int
+    public let hiddenFailedCount: Int
+    public let hiddenDoneCount: Int
+    public let canToggle: Bool
+    public let isExpandedAll: Bool
+
+    public init(
+        visible: [SubagentSnapshot],
+        totalCount: Int,
+        hiddenCount: Int,
+        hiddenWaitingCount: Int,
+        hiddenActiveCount: Int,
+        hiddenFailedCount: Int,
+        hiddenDoneCount: Int,
+        canToggle: Bool,
+        isExpandedAll: Bool
+    ) {
+        self.visible = visible
+        self.totalCount = totalCount
+        self.hiddenCount = hiddenCount
+        self.hiddenWaitingCount = hiddenWaitingCount
+        self.hiddenActiveCount = hiddenActiveCount
+        self.hiddenFailedCount = hiddenFailedCount
+        self.hiddenDoneCount = hiddenDoneCount
+        self.canToggle = canToggle
+        self.isExpandedAll = isExpandedAll
+    }
 }
 
 /// Tracks the highest observed percent per active task so `eta.scopeExpanded` can render an honest peak tick.

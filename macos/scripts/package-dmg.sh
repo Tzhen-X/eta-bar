@@ -52,7 +52,7 @@ EOF
 done
 
 if [[ -z "$VERSION" ]]; then
-  VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO_PLIST" 2>/dev/null || echo '0.2.0')"
+  VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO_PLIST" 2>/dev/null || echo '0.2.1')"
 fi
 
 mkdir -p "$OUTPUT_DIR"

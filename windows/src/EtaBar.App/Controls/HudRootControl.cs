@@ -14,6 +14,8 @@ namespace EtaBar.App.Controls;
 public sealed class HudRootControl : Grid
 {
     private readonly bool _autoSubscribe;
+    private ScrollViewer? _activeExpandedScrollViewer;
+    private double _lastExpandedScrollOffset;
 
     public HudViewModel ViewModel { get; }
     public bool AnimateIndeterminate { get; }
@@ -51,16 +53,24 @@ public sealed class HudRootControl : Grid
 
     public void Rebuild()
     {
+        if (_activeExpandedScrollViewer is not null)
+        {
+            _lastExpandedScrollOffset = _activeExpandedScrollViewer.VerticalOffset;
+            _activeExpandedScrollViewer = null;
+        }
+
         Children.Clear();
 
         if (ViewModel.IsTransientDropOnly && ViewModel.TransientWaitingBannerTask is TaskSnapshot dropTask)
         {
+            _lastExpandedScrollOffset = 0;
             Children.Add(BuildTransientDropBanner(dropTask));
             return;
         }
 
         if (ViewModel.IsIdle)
         {
+            _lastExpandedScrollOffset = 0;
             if (ViewModel.TransientWaitingBannerTask is TaskSnapshot idleDrop)
             {
                 Children.Add(BuildTransientDropBanner(idleDrop));
@@ -85,6 +95,7 @@ public sealed class HudRootControl : Grid
 
         if (ViewModel.PresentationMode == HudPresentationMode.Compact)
         {
+            _lastExpandedScrollOffset = 0;
             var stack = new StackPanel
             {
                 Orientation = System.Windows.Controls.Orientation.Vertical,
@@ -150,6 +161,7 @@ public sealed class HudRootControl : Grid
         var card = new Border
         {
             Width = DesignTokens.ExpandedWidth,
+            MaxHeight = DesignTokens.ExpandedMaxHeight,
             CornerRadius = new CornerRadius(DesignTokens.ExpandedCornerRadius),
             Background = DesignTokens.SurfaceHudBrush,
             BorderBrush = DesignTokens.BorderSpecularBrush,
@@ -165,30 +177,76 @@ public sealed class HudRootControl : Grid
             }
         };
 
-        var rootStack = new StackPanel { Orientation = System.Windows.Controls.Orientation.Vertical };
-        rootStack.Children.Add(BuildGrabBar());
+        var rootGrid = new Grid();
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        var contentContainer = BuildTaskStackContent();
-        if (ViewModel.VisibleTasks.Count > 4)
+        var grabBar = BuildGrabBar();
+        Grid.SetRow(grabBar, 0);
+        rootGrid.Children.Add(grabBar);
+
+        var waiting = ViewModel.WaitingUserTasks;
+        var remaining = ViewModel.NonWaitingTasks;
+
+        // Pinned waiting_user banners stay outside the scrolling task list (`docs/DESIGN.md` §4.4)
+        // so newly arriving approvals remain visible even when the task list below is scrolled down.
+        if (waiting.Count > 0)
         {
-            var scroll = new ScrollViewer
+            var pinnedPanel = new StackPanel
             {
-                MaxHeight = DesignTokens.ExpandedMaxHeight - 28,
+                Orientation = System.Windows.Controls.Orientation.Vertical,
+                Margin = new Thickness(12, 2, 12, remaining.Count > 0 ? 0 : 12)
+            };
+
+            var waitingStack = BuildWaitingBannerStack(waiting);
+            var waitingScroll = new ScrollViewer
+            {
+                MaxHeight = remaining.Count > 0 ? 180 : DesignTokens.ExpandedMaxHeight - 38,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 PanningMode = PanningMode.VerticalOnly,
-                Margin = new Thickness(12, 2, 12, 12),
+                Content = waitingStack
+            };
+            pinnedPanel.Children.Add(waitingScroll);
+
+            if (remaining.Count > 0)
+            {
+                pinnedPanel.Children.Add(CeramicPrimitives.CreateDivider());
+            }
+
+            Grid.SetRow(pinnedPanel, 1);
+            rootGrid.Children.Add(pinnedPanel);
+        }
+
+        if (remaining.Count > 0)
+        {
+            var contentContainer = BuildNonWaitingTaskStackContent(remaining);
+            var scroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                PanningMode = PanningMode.VerticalOnly,
+                Margin = new Thickness(12, waiting.Count > 0 ? 0 : 2, 12, 12),
                 Content = contentContainer
             };
-            rootStack.Children.Add(scroll);
+            var restoredOffset = _lastExpandedScrollOffset;
+            scroll.ScrollChanged += (_, _) => _lastExpandedScrollOffset = scroll.VerticalOffset;
+            if (restoredOffset > 0)
+            {
+                scroll.Loaded += (_, _) => scroll.ScrollToVerticalOffset(restoredOffset);
+                scroll.ScrollToVerticalOffset(restoredOffset);
+            }
+            _activeExpandedScrollViewer = scroll;
+            Grid.SetRow(scroll, 2);
+            rootGrid.Children.Add(scroll);
         }
         else
         {
-            contentContainer.Margin = new Thickness(12, 2, 12, 12);
-            rootStack.Children.Add(contentContainer);
+            _lastExpandedScrollOffset = 0;
         }
 
-        card.Child = rootStack;
+        card.Child = rootGrid;
         return card;
     }
 
@@ -262,31 +320,27 @@ public sealed class HudRootControl : Grid
         return bar;
     }
 
-    private StackPanel BuildTaskStackContent()
+    private StackPanel BuildWaitingBannerStack(IReadOnlyList<TaskSnapshot> waiting)
     {
         var lang = ViewModel.ResolvedLanguage;
         var stack = new StackPanel { Orientation = System.Windows.Controls.Orientation.Vertical };
-        var waiting = ViewModel.WaitingUserTasks;
-        var remaining = ViewModel.NonWaitingTasks;
-
-        if (waiting.Count > 0)
+        for (var i = 0; i < waiting.Count; i++)
         {
-            for (var i = 0; i < waiting.Count; i++)
+            var wTask = waiting[i];
+            var banner = new WaitingBannerControl(wTask, lang, () => ViewModel.OpenTask(wTask));
+            if (i > 0)
             {
-                var wTask = waiting[i];
-                var banner = new WaitingBannerControl(wTask, lang, () => ViewModel.OpenTask(wTask));
-                if (i > 0)
-                {
-                    banner.Margin = new Thickness(0, 8, 0, 0);
-                }
-                stack.Children.Add(banner);
+                banner.Margin = new Thickness(0, 8, 0, 0);
             }
-
-            if (remaining.Count > 0)
-            {
-                stack.Children.Add(CeramicPrimitives.CreateDivider());
-            }
+            stack.Children.Add(banner);
         }
+        return stack;
+    }
+
+    private StackPanel BuildNonWaitingTaskStackContent(IReadOnlyList<TaskSnapshot> remaining)
+    {
+        var lang = ViewModel.ResolvedLanguage;
+        var stack = new StackPanel { Orientation = System.Windows.Controls.Orientation.Vertical };
 
         for (var i = 0; i < remaining.Count; i++)
         {
@@ -313,14 +367,17 @@ public sealed class HudRootControl : Grid
             }
             else
             {
+                var capturedTask = task;
                 stack.Children.Add(new TaskRowControl(
-                    task,
-                    ViewModel.PeakPercent(task),
+                    capturedTask,
+                    ViewModel.PeakPercent(capturedTask),
                     ViewModel.ReferenceNow,
                     ViewModel.DisplayedSnapshot.GeneratedDate,
                     lang,
                     AnimateIndeterminate,
-                    () => ViewModel.OpenTask(task)));
+                    () => ViewModel.OpenTask(capturedTask),
+                    ViewModel.IsShowingAllSubagents(capturedTask.Id),
+                    () => ViewModel.ToggleShowAllSubagents(capturedTask.Id)));
             }
         }
 

@@ -1,6 +1,6 @@
 # eta-bar for Windows
 
-Native Windows WPF (`.NET 8`) companion HUD and System Tray (`v0.2.0`) following the `Direction A · Obsidian Ceramic` visual specification ([../docs/DESIGN.md](../docs/DESIGN.md)) and `schemaVersion: 1` snapshot contract ([../docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md)).
+Native Windows WPF (`.NET 8`) companion HUD and System Tray (`v0.2.1`) following the `Direction A · Obsidian Ceramic` visual specification ([../docs/DESIGN.md](../docs/DESIGN.md)) and `schemaVersion: 1` snapshot contract ([../docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md)).
 
 ## Requirements
 

@@ -80,7 +80,7 @@ public struct SettingsView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(DesignTokens.inkPrimary)
 
-                    Text("v0.2.0")
+                    Text("v0.2.1")
                         .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                         .foregroundStyle(DesignTokens.inkSecondary)
                         .padding(.horizontal, 6)

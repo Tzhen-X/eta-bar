@@ -179,4 +179,85 @@ public sealed class TaskOrderingTests
         Assert.Equal("build-docs", ordered[3].Title);
         Assert.True(ordered[2].Status == TaskStatus.Done && ordered[3].Status == TaskStatus.Done);
     }
+
+    [Fact]
+    public void SubagentDisplayPlanPrioritizesUrgentSubagentsCapsToFourAndFormatsBilingualBuckets()
+    {
+        var subagents = new List<SubagentSnapshot>();
+        for (var i = 0; i < 91; i++)
+        {
+            subagents.Add(new SubagentSnapshot
+            {
+                Id = $"done-{i}",
+                Title = $"done-{i}",
+                Agent = "antigravity",
+                Status = TaskStatus.Done,
+                Percent = 100
+            });
+        }
+        for (var i = 0; i < 3; i++)
+        {
+            subagents.Add(new SubagentSnapshot
+            {
+                Id = $"fail-{i}",
+                Title = $"fail-{i}",
+                Agent = "antigravity",
+                Status = TaskStatus.Failed
+            });
+        }
+        for (var i = 0; i < 5; i++)
+        {
+            subagents.Add(new SubagentSnapshot
+            {
+                Id = $"work-{i}",
+                Title = $"work-{i}",
+                Agent = "antigravity",
+                Status = TaskStatus.Working,
+                Percent = 40
+            });
+        }
+        subagents.Add(new SubagentSnapshot
+        {
+            Id = "wait-0",
+            Title = "wait-0",
+            Agent = "codex",
+            Status = TaskStatus.WaitingUser
+        });
+
+        var folded = TaskOrdering.BuildSubagentDisplayPlan(subagents, isExpandedAll: false);
+        Assert.Equal(new[] { "wait-0", "work-0", "work-1", "work-2" }, folded.Visible.Select(s => s.Id).ToArray());
+        Assert.Equal(100, folded.TotalCount);
+        Assert.Equal(96, folded.HiddenCount);
+        Assert.Equal(0, folded.HiddenWaitingCount);
+        Assert.Equal(2, folded.HiddenActiveCount);
+        Assert.Equal(3, folded.HiddenFailedCount);
+        Assert.Equal(91, folded.HiddenDoneCount);
+        Assert.True(folded.CanToggle);
+        Assert.False(folded.IsExpandedAll);
+
+        Assert.Equal(
+            "还有 96 个子任务（2 运行中 · 3 失败 · 91 已完成）",
+            L10n.HiddenSubagentsSummary(folded, ResolvedLanguage.SimplifiedChinese));
+        Assert.Equal(
+            "+96 more subagents (2 active, 3 failed, 91 done)",
+            L10n.HiddenSubagentsSummary(folded, ResolvedLanguage.English));
+        Assert.Equal("收起子任务", L10n.CollapseSubagentsLabel(ResolvedLanguage.SimplifiedChinese));
+        Assert.Equal("Collapse subagents", L10n.CollapseSubagentsLabel(ResolvedLanguage.English));
+
+        var expanded = TaskOrdering.BuildSubagentDisplayPlan(subagents, isExpandedAll: true);
+        Assert.Equal(100, expanded.Visible.Count);
+        Assert.Equal("wait-0", expanded.Visible[0].Id);
+        Assert.Equal(0, expanded.HiddenCount);
+        Assert.True(expanded.CanToggle);
+        Assert.True(expanded.IsExpandedAll);
+
+        var small = TaskOrdering.BuildSubagentDisplayPlan(subagents.TakeLast(4).ToList(), isExpandedAll: false);
+        Assert.Equal(4, small.Visible.Count);
+        Assert.Equal(0, small.HiddenCount);
+        Assert.False(small.CanToggle);
+        Assert.False(small.IsExpandedAll);
+
+        var oneHidden = TaskOrdering.BuildSubagentDisplayPlan(subagents.Take(5).ToList(), isExpandedAll: false);
+        Assert.Equal("+1 more subagent (1 done)", L10n.HiddenSubagentsSummary(oneHidden, ResolvedLanguage.English));
+    }
 }

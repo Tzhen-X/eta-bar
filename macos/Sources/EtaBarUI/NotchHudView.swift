@@ -217,33 +217,39 @@ public struct NotchPopoverStackView: View {
         VStack(alignment: .center, spacing: 10) {
             if !store.nonWaitingTasks.isEmpty {
                 let remainingTasks = store.nonWaitingTasks
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(remainingTasks.enumerated()), id: \.element.id) { index, task in
-                        if index > 0 {
-                            if remainingTasks[index - 1].status.isTerminal && task.status.isTerminal {
-                                Spacer(minLength: 0)
-                                    .frame(height: 8)
-                            } else {
-                                Rectangle()
-                                    .fill(DesignTokens.dividerHairline)
-                                    .frame(height: 1)
-                                    .padding(.vertical, 12)
+                CappedScrollContainer(maxHeight: DesignTokens.expandedMaxHeight - 28) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(remainingTasks.enumerated()), id: \.element.id) { index, task in
+                            if index > 0 {
+                                if remainingTasks[index - 1].status.isTerminal && task.status.isTerminal {
+                                    Spacer(minLength: 0)
+                                        .frame(height: 8)
+                                } else {
+                                    Rectangle()
+                                        .fill(DesignTokens.dividerHairline)
+                                        .frame(height: 1)
+                                        .padding(.vertical, 12)
+                                }
                             }
-                        }
 
-                        TaskRowView(
-                            task: task,
-                            peakPercent: store.peakPercent(for: task),
-                            referenceNow: store.referenceNow,
-                            snapshotGeneratedAt: store.displayedSnapshot.generatedDate,
-                            notchStyle: true,
-                            language: store.resolvedLanguage,
-                            isSubagentsExpanded: store.isSubagentSectionExpanded(for: task.id),
-                            onToggleSubagents: {
-                                store.toggleSubagentSection(for: task.id)
-                            },
-                            onOpen: { store.openTask(task) }
-                        )
+                            TaskRowView(
+                                task: task,
+                                peakPercent: store.peakPercent(for: task),
+                                referenceNow: store.referenceNow,
+                                snapshotGeneratedAt: store.displayedSnapshot.generatedDate,
+                                notchStyle: true,
+                                language: store.resolvedLanguage,
+                                isSubagentsExpanded: store.isSubagentSectionExpanded(for: task.id),
+                                onToggleSubagents: {
+                                    store.toggleSubagentSection(for: task.id)
+                                },
+                                isShowingAllSubagents: store.isShowingAllSubagents(for: task.id),
+                                onToggleShowAllSubagents: {
+                                    store.toggleShowAllSubagents(for: task.id)
+                                },
+                                onOpen: { store.openTask(task) }
+                            )
+                        }
                     }
                 }
                 .padding(.horizontal, 16)

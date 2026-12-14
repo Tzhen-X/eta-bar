@@ -167,6 +167,33 @@ public static class L10n
         _ => IsZh(lang) ? "估算中" : "estimating"
     };
 
+    public static string HiddenSubagentsSummary(SubagentDisplayPlan plan, ResolvedLanguage lang)
+    {
+        var parts = new List<string>(4);
+        if (IsZh(lang))
+        {
+            if (plan.HiddenWaitingCount > 0) parts.Add($"{plan.HiddenWaitingCount} 待确认");
+            if (plan.HiddenActiveCount > 0) parts.Add($"{plan.HiddenActiveCount} 运行中");
+            if (plan.HiddenFailedCount > 0) parts.Add($"{plan.HiddenFailedCount} 失败");
+            if (plan.HiddenDoneCount > 0) parts.Add($"{plan.HiddenDoneCount} 已完成");
+            return parts.Count == 0
+                ? $"还有 {plan.HiddenCount} 个子任务"
+                : $"还有 {plan.HiddenCount} 个子任务（{string.Join(" · ", parts)}）";
+        }
+
+        if (plan.HiddenWaitingCount > 0) parts.Add($"{plan.HiddenWaitingCount} waiting");
+        if (plan.HiddenActiveCount > 0) parts.Add($"{plan.HiddenActiveCount} active");
+        if (plan.HiddenFailedCount > 0) parts.Add($"{plan.HiddenFailedCount} failed");
+        if (plan.HiddenDoneCount > 0) parts.Add($"{plan.HiddenDoneCount} done");
+        var noun = plan.HiddenCount == 1 ? "subagent" : "subagents";
+        return parts.Count == 0
+            ? $"+{plan.HiddenCount} more {noun}"
+            : $"+{plan.HiddenCount} more {noun} ({string.Join(", ", parts)})";
+    }
+
+    public static string CollapseSubagentsLabel(ResolvedLanguage lang) =>
+        IsZh(lang) ? "收起子任务" : "Collapse subagents";
+
     public static string RelativeAge(int seconds, bool hasUpdated, ResolvedLanguage lang)
     {
         if (!hasUpdated || seconds < 5)

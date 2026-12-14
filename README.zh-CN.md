@@ -42,7 +42,7 @@
 
 ## 核心特性
 
-- **双端原生实现（`v0.2.0`）：**
+- **双端原生实现（`v0.2.1`）：**
   - **macOS（`macos/`）：** SwiftUI + AppKit 无边框不抢焦点悬浮窗、可选刘海侧翼停靠栏、单色菜单栏图标、Dock 显隐开关及原生 `SMAppService` 登录自启。
   - **Windows（`windows/`）：** `.NET 8` WPF `PerMonitorV2` 跨屏高分屏不抢焦点悬浮窗（`WS_EX_NOACTIVATE`）、屏幕边缘磁吸、智能反向展开锚定、系统托盘控制器及登录自启。
 - **三页设置中心与实时中英双语切换（`跟随系统` / `English` / `简体中文`）：**
@@ -98,7 +98,7 @@ cd eta-bar
 pwsh -File .\windows\scripts\package-windows.ps1
 ```
 
-解压生成的 `windows\dist\eta-bar-0.2.0-win-x64.zip` 后，可直接双击运行 `EtaBar.exe`，或安装到当前用户目录 `%LOCALAPPDATA%\Programs\eta-bar` 并创建开始菜单快捷方式：
+解压生成的 `windows\dist\eta-bar-0.2.1-win-x64.zip` 后，可直接双击运行 `EtaBar.exe`，或安装到当前用户目录 `%LOCALAPPDATA%\Programs\eta-bar` 并创建开始菜单快捷方式：
 
 ```powershell
 pwsh -ExecutionPolicy Bypass -File .\Install-EtaBar.ps1 -Launch

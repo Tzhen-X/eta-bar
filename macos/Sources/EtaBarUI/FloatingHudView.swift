@@ -90,9 +90,7 @@ public struct ExpandedFloatingHudView: View {
         self.useSystemBackdrop = useSystemBackdrop
     }
 
-    private var needsScroll: Bool {
-        store.visibleTasks.count > 4
-    }
+    private static let maxBodyHeight: CGFloat = DesignTokens.expandedMaxHeight - 38
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -137,16 +135,12 @@ public struct ExpandedFloatingHudView: View {
                 isHeaderHovered = hovering
             }
 
-            // Task stack content (scrollable silently beyond 4 concurrent tasks, maxHeight 420pt).
-            Group {
-                if needsScroll {
-                    ScrollView(.vertical, showsIndicators: false) {
-                        taskStackContent
-                    }
-                    .frame(maxHeight: DesignTokens.expandedMaxHeight - 28)
-                } else {
-                    taskStackContent
-                }
+            // Pinned waiting_user banners stay outside the scrolling task body so newly arriving approvals
+            // are never hidden above a scrolled viewport (`docs/DESIGN.md` §4.4), while the combined
+            // header + body still caps cleanly at `DesignTokens.expandedMaxHeight`.
+            PinnedTopBodyLayout(maxHeight: Self.maxBodyHeight) {
+                pinnedWaitingHeader
+                scrollableNonWaitingBody
             }
             .padding(.horizontal, 12)
             .padding(.top, 2)
@@ -163,23 +157,42 @@ public struct ExpandedFloatingHudView: View {
         .shadow(color: Color.black.opacity(0.36), radius: 12, x: 0, y: 7)
     }
 
-    private var taskStackContent: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Pinned `waiting_user` banners right at the top of the card.
+    private var pinnedWaitingHeader: some View {
+        Group {
             if !store.waitingUserTasks.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(store.waitingUserTasks) { waitingTask in
-                        WaitingBannerView(task: waitingTask, language: store.resolvedLanguage) {
-                            store.openTask(waitingTask)
+                let hasNonWaiting = !store.nonWaitingTasks.isEmpty
+                let waitingCap = hasNonWaiting ? min(Self.maxBodyHeight * 0.45, 180) : Self.maxBodyHeight
+                VStack(alignment: .leading, spacing: 0) {
+                    CappedScrollContainer(maxHeight: waitingCap) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(store.waitingUserTasks) { waitingTask in
+                                WaitingBannerView(task: waitingTask, language: store.resolvedLanguage) {
+                                    store.openTask(waitingTask)
+                                }
+                            }
                         }
                     }
-                }
 
-                if !store.nonWaitingTasks.isEmpty {
-                    hudDivider
+                    if hasNonWaiting {
+                        hudDivider
+                    }
                 }
             }
+        }
+    }
 
+    private var scrollableNonWaitingBody: some View {
+        Group {
+            if !store.nonWaitingTasks.isEmpty {
+                CappedScrollContainer(maxHeight: Self.maxBodyHeight) {
+                    nonWaitingTaskStackContent
+                }
+            }
+        }
+    }
+
+    private var nonWaitingTaskStackContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
             // Remaining urgency-ordered tasks (`stalled` -> unviewed `failed` -> `working` -> `waiting_background` -> unviewed `done`).
             let remainingTasks = store.nonWaitingTasks
             ForEach(Array(remainingTasks.enumerated()), id: \.element.id) { index, task in
@@ -199,6 +212,10 @@ public struct ExpandedFloatingHudView: View {
                     snapshotGeneratedAt: store.displayedSnapshot.generatedDate,
                     notchStyle: false,
                     language: store.resolvedLanguage,
+                    isShowingAllSubagents: store.isShowingAllSubagents(for: task.id),
+                    onToggleShowAllSubagents: {
+                        store.toggleShowAllSubagents(for: task.id)
+                    },
                     onOpen: { store.openTask(task) }
                 )
             }
@@ -540,5 +557,116 @@ func ceramicCardBackground(cornerRadius: CGFloat, useSystemBackdrop: Bool) -> so
         }
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             .fill(DesignTokens.surfaceHud)
+    }
+}
+
+/// Constrains vertical proposals (including unconstrained `nil` proposals from `NSHostingView.fittingSize`)
+/// so `ViewThatFits` shrinks tightly for short content and switches to a bounded `ScrollView` when tall.
+struct CappedScrollContainer<Content: View>: View {
+    let maxHeight: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        CappedHeightProposalLayout(maxHeight: maxHeight) {
+            ViewThatFits(in: .vertical) {
+                content()
+                    .fixedSize(horizontal: false, vertical: true)
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    content()
+                }
+                .frame(maxHeight: maxHeight)
+            }
+        }
+    }
+}
+
+private struct CappedHeightProposalLayout: Layout {
+    let maxHeight: CGFloat
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let cappedHeight: CGFloat
+        if let proposedHeight = proposal.height, proposedHeight.isFinite {
+            cappedHeight = max(0, min(proposedHeight, maxHeight))
+        } else {
+            cappedHeight = maxHeight
+        }
+        let childSize = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: cappedHeight))
+        return CGSize(
+            width: childSize.width,
+            height: min(childSize.height, cappedHeight)
+        )
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let child = subviews.first else { return }
+        child.place(
+            at: bounds.origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
+}
+
+/// Allocates a bounded vertical budget between a pinned top section (e.g., `waiting_user` banners)
+/// and a scrollable body below it, keeping combined height <= `maxHeight` while shrinking tightly when short.
+private struct PinnedTopBodyLayout: Layout {
+    let maxHeight: CGFloat
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let totalBudget: CGFloat
+        if let proposedHeight = proposal.height, proposedHeight.isFinite {
+            totalBudget = max(0, min(proposedHeight, maxHeight))
+        } else {
+            totalBudget = maxHeight
+        }
+
+        var usedHeight: CGFloat = 0
+        var maxWidth: CGFloat = 0
+
+        for subview in subviews {
+            let remaining = max(0, totalBudget - usedHeight)
+            let size = subview.sizeThatFits(ProposedViewSize(width: proposal.width, height: remaining))
+            maxWidth = max(maxWidth, size.width)
+            usedHeight = min(totalBudget, usedHeight + size.height)
+        }
+
+        return CGSize(width: maxWidth, height: usedHeight)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        var currentY = bounds.minY
+        let maxY = bounds.maxY
+
+        for subview in subviews {
+            let remaining = max(0, maxY - currentY)
+            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: remaining))
+            let placedHeight = min(remaining, size.height)
+            subview.place(
+                at: CGPoint(x: bounds.minX, y: currentY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: bounds.width, height: placedHeight)
+            )
+            currentY += placedHeight
+        }
     }
 }

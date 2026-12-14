@@ -1,6 +1,8 @@
+import AppKit
 import EtaBarCore
 import EtaBarUI
 import Foundation
+import SwiftUI
 import Testing
 
 @Suite("Urgency Ordering, Host Read-Sync & Peak Tracking")
@@ -226,7 +228,10 @@ struct TaskOrderingAndAttentionTests {
         #expect(store.transientWaitingBannerTask?.id == "wait-1")
 
         // After the transient alert interval, settles quietly into compact pill without overwriting persisted .expanded.
-        try await Task.sleep(for: .milliseconds(250))
+        let deadline = Date().addingTimeInterval(2.0)
+        while store.transientAlertTaskId != nil && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
         #expect(store.transientAlertTaskId == nil)
         #expect(store.isTransientDropOnly == false)
         #expect(store.presentationMode == .compact)
@@ -410,5 +415,263 @@ struct TaskOrderingAndAttentionTests {
         let disableFailed = LoginItemManager.LoginItemError.operationFailed(enabling: false, code: 2)
         #expect(disableFailed.description(in: .english) == "Could not disable Launch at Login (error 2). Check System Settings → Login Items.")
         #expect(disableFailed.description(in: .simplifiedChinese) == "无法关闭开机自动启动（错误码 2），请在「系统设置 → 登录项」中检查。")
+    }
+
+    @Test("Subagent display plan prioritizes urgent subagents, caps to 4 by default, and formats non-zero buckets bilingually")
+    func subagentDisplayPlanOrderingFoldingAndLocalization() {
+        var subagents: [SubagentSnapshot] = []
+        for i in 0..<91 {
+            subagents.append(SubagentSnapshot(id: "done-\(i)", title: "done-\(i)", agent: "antigravity", status: .done, percent: 100))
+        }
+        for i in 0..<3 {
+            subagents.append(SubagentSnapshot(id: "fail-\(i)", title: "fail-\(i)", agent: "antigravity", status: .failed))
+        }
+        for i in 0..<5 {
+            subagents.append(SubagentSnapshot(id: "work-\(i)", title: "work-\(i)", agent: "antigravity", status: .working, percent: 40))
+        }
+        subagents.append(SubagentSnapshot(id: "wait-0", title: "wait-0", agent: "codex", status: .waitingUser))
+
+        // Folded default
+        let folded = TaskOrdering.subagentDisplayPlan(for: subagents, isExpandedAll: false)
+        #expect(folded.visible.map(\.id) == ["wait-0", "work-0", "work-1", "work-2"])
+        #expect(folded.totalCount == 100)
+        #expect(folded.hiddenCount == 96)
+        #expect(folded.hiddenWaitingCount == 0)
+        #expect(folded.hiddenActiveCount == 2)
+        #expect(folded.hiddenFailedCount == 3)
+        #expect(folded.hiddenDoneCount == 91)
+        #expect(folded.canToggle == true)
+        #expect(folded.isExpandedAll == false)
+
+        #expect(
+            CoreStrings.hiddenSubagentsSummary(folded, in: .simplifiedChinese)
+                == "还有 96 个子任务（2 运行中 · 3 失败 · 91 已完成）"
+        )
+        #expect(
+            CoreStrings.hiddenSubagentsSummary(folded, in: .english)
+                == "+96 more subagents (2 active, 3 failed, 91 done)"
+        )
+        #expect(CoreStrings.collapseSubagentsLabel(in: .simplifiedChinese) == "收起子任务")
+        #expect(CoreStrings.collapseSubagentsLabel(in: .english) == "Collapse subagents")
+
+        // Expanded all
+        let expanded = TaskOrdering.subagentDisplayPlan(for: subagents, isExpandedAll: true)
+        #expect(expanded.visible.count == 100)
+        #expect(expanded.visible.first?.id == "wait-0")
+        #expect(expanded.hiddenCount == 0)
+        #expect(expanded.canToggle == true)
+        #expect(expanded.isExpandedAll == true)
+
+        // Small list (<= 4) cannot toggle
+        let small = TaskOrdering.subagentDisplayPlan(for: Array(subagents.suffix(4)), isExpandedAll: false)
+        #expect(small.visible.count == 4)
+        #expect(small.hiddenCount == 0)
+        #expect(small.canToggle == false)
+        #expect(small.isExpandedAll == false)
+
+        // Singular English summary when exactly 1 hidden subagent
+        let fiveDone = Array(subagents.prefix(5))
+        let oneHidden = TaskOrdering.subagentDisplayPlan(for: fiveDone, isExpandedAll: false)
+        #expect(CoreStrings.hiddenSubagentsSummary(oneHidden, in: .english) == "+1 more subagent (1 done)")
+    }
+
+    @Test("HudStore tracks expandedAllSubagentTaskIds per task and prunes removed tasks")
+    @MainActor
+    func storeTracksAndPrunesExpandedAllSubagentIds() {
+        let taskA = TaskSnapshot(id: "task-a", title: "Task A", status: .working, percent: 50)
+        let store = HudStore(
+            snapshot: EtaSnapshot(generatedAt: DemoFixtures.referenceNowISO, tasks: [taskA]),
+            userDefaults: nil
+        )
+        defer { store.stopTimers() }
+
+        #expect(store.isShowingAllSubagents(for: "task-a") == false)
+        store.toggleShowAllSubagents(for: "task-a")
+        #expect(store.isShowingAllSubagents(for: "task-a") == true)
+
+        // Snapshot update keeping task-a preserves expanded state
+        store.applySnapshot(EtaSnapshot(generatedAt: DemoFixtures.referenceNowISO, tasks: [taskA]))
+        #expect(store.isShowingAllSubagents(for: "task-a") == true)
+
+        // Snapshot update removing task-a prunes stale ID
+        store.applySnapshot(EtaSnapshot(generatedAt: DemoFixtures.referenceNowISO, tasks: []))
+        #expect(store.isShowingAllSubagents(for: "task-a") == false)
+    }
+
+    @Test("Expanded Floating HUD and Notch Popover stay height-capped with 100 subagents while shrinking tightly when short")
+    @MainActor
+    func hudHeightCapAndTightShrinkWithDenseSubagents() {
+        let shortTask = TaskSnapshot(
+            id: "short-task",
+            title: "Short task",
+            status: .working,
+            percent: 60,
+            stage: "Running unit tests",
+            eta: EtaEstimate(label: "~2-4m", minMinutes: 2, maxMinutes: 4),
+            subagents: [
+                SubagentSnapshot(id: "s-1", title: "worker-1", agent: "codex", status: .working, percent: 50)
+            ]
+        )
+        let shortStore = HudStore(
+            snapshot: EtaSnapshot(generatedAt: DemoFixtures.referenceNowISO, tasks: [shortTask]),
+            presentationMode: .expanded,
+            placementMode: .floating,
+            userDefaults: nil,
+            useSnapshotTimestampForExpiry: true
+        )
+        defer { shortStore.stopTimers() }
+
+        let shortHost = NSHostingView(rootView: FloatingHudRootView(store: shortStore, useSystemBackdrop: false))
+        shortHost.layoutSubtreeIfNeeded()
+        let shortHeight = shortHost.fittingSize.height
+        #expect(shortHeight > 120 && shortHeight < 260)
+
+        let manySubagents = (0..<100).map { idx in
+            SubagentSnapshot(
+                id: "sub-\(idx)",
+                title: "worker-\(idx)",
+                agent: "antigravity",
+                status: idx < 6 ? .working : (idx < 9 ? .failed : .done),
+                percent: idx < 6 ? 55 : (idx < 9 ? nil : 100)
+            )
+        }
+        let denseTask = TaskSnapshot(
+            id: "dense-task",
+            title: "Multi-agent research campaign",
+            status: .working,
+            percent: 91,
+            stage: "Synthesizing results",
+            eta: EtaEstimate(label: "~3-6m", minMinutes: 3, maxMinutes: 6),
+            subagents: manySubagents
+        )
+        let denseStore = HudStore(
+            snapshot: EtaSnapshot(generatedAt: DemoFixtures.referenceNowISO, tasks: [denseTask]),
+            presentationMode: .expanded,
+            placementMode: .floating,
+            userDefaults: nil,
+            useSnapshotTimestampForExpiry: true
+        )
+        defer { denseStore.stopTimers() }
+
+        let maxFloatingWindowHeight = DesignTokens.expandedMaxHeight
+            + DesignTokens.floatingWindowContentInsets.top
+            + DesignTokens.floatingWindowContentInsets.bottom
+            + 2.0
+
+        // Folded 100-subagent card stays well below max window height.
+        let foldedHost = NSHostingView(rootView: FloatingHudRootView(store: denseStore, useSystemBackdrop: false))
+        foldedHost.layoutSubtreeIfNeeded()
+        #expect(foldedHost.fittingSize.height <= maxFloatingWindowHeight)
+
+        // Expanding all 100 subagents MUST still cap cleanly at maxFloatingWindowHeight (never balloon to 3000+ pt).
+        denseStore.toggleShowAllSubagents(for: "dense-task")
+        let expandedHost = NSHostingView(rootView: FloatingHudRootView(store: denseStore, useSystemBackdrop: false))
+        expandedHost.layoutSubtreeIfNeeded()
+        #expect(expandedHost.fittingSize.height <= maxFloatingWindowHeight)
+        #expect(expandedHost.fittingSize.height >= DesignTokens.expandedMaxHeight)
+
+        // Notch popover with 100 expanded subagents also caps cleanly.
+        let notchHost = NSHostingView(rootView: NotchPopoverStackView(store: denseStore, useSystemBackdrop: false))
+        notchHost.layoutSubtreeIfNeeded()
+        #expect(notchHost.fittingSize.height <= DesignTokens.expandedMaxHeight + 2.0)
+
+        // Pinned waiting_user banners stay outside the scrolling non-waiting list and never exceed max height
+        // even when scrolled to the bottom of a tall non-waiting list or when many waiting banners arrive.
+        let waitingBanners = (0..<6).map { idx in
+            TaskSnapshot(
+                id: "wait-\(idx)",
+                title: "approval-\(idx)",
+                status: .waitingUser,
+                stage: "Needs confirmation",
+                needsAttention: true
+            )
+        }
+        let twoTallWorkingTasks = (0..<2).map { taskIdx in
+            TaskSnapshot(
+                id: "tall-\(taskIdx)",
+                title: "tall-working-\(taskIdx)",
+                status: .working,
+                percent: 50,
+                stage: "Running workers",
+                eta: EtaEstimate(label: "~3-6m", minMinutes: 3, maxMinutes: 6),
+                subagents: (0..<4).map { subIdx in
+                    SubagentSnapshot(
+                        id: "tall-\(taskIdx)-sub-\(subIdx)",
+                        title: "worker-\(subIdx)",
+                        agent: "antigravity",
+                        status: .working,
+                        percent: 45
+                    )
+                }
+            )
+        }
+
+        let pinnedStore = HudStore(
+            snapshot: EtaSnapshot(generatedAt: DemoFixtures.referenceNowISO, tasks: twoTallWorkingTasks),
+            presentationMode: .expanded,
+            placementMode: .floating,
+            userDefaults: nil,
+            useSnapshotTimestampForExpiry: true
+        )
+        defer { pinnedStore.stopTimers() }
+
+        let pinnedHost = NSHostingView(rootView: FloatingHudRootView(store: pinnedStore, useSystemBackdrop: false))
+        let hostWindow = NSWindow(
+            contentRect: NSRect(origin: .zero, size: pinnedHost.fittingSize),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        hostWindow.contentView = pinnedHost
+        hostWindow.layoutIfNeeded()
+        pinnedHost.layoutSubtreeIfNeeded()
+
+        func findScrollViews(in view: NSView) -> [NSScrollView] {
+            var found: [NSScrollView] = []
+            if let sv = view as? NSScrollView {
+                found.append(sv)
+            }
+            for sub in view.subviews {
+                found.append(contentsOf: findScrollViews(in: sub))
+            }
+            return found
+        }
+
+        // Scroll the non-waiting list to the bottom before a waiting_user arrives.
+        let initialScrollViews = findScrollViews(in: pinnedHost)
+        #expect(initialScrollViews.count == 1)
+        if let bodyScroll = initialScrollViews.first, let docView = bodyScroll.documentView {
+            let maxScrollY = max(0, docView.bounds.height - bodyScroll.contentView.bounds.height)
+            #expect(maxScrollY > 20)
+            bodyScroll.contentView.scroll(to: NSPoint(x: 0, y: maxScrollY))
+            bodyScroll.reflectScrolledClipView(bodyScroll.contentView)
+        }
+
+        // Now add a waiting_user task: total window stays capped AND the body scroll view height shrinks
+        // to make room for the pinned banner above it (only 1 scroll view, banner is outside it).
+        pinnedStore.applySnapshot(
+            EtaSnapshot(generatedAt: DemoFixtures.referenceNowISO, tasks: [waitingBanners[0]] + twoTallWorkingTasks)
+        )
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let withOneWaitingSize = pinnedHost.fittingSize
+        #expect(withOneWaitingSize.height <= maxFloatingWindowHeight)
+        hostWindow.setContentSize(withOneWaitingSize)
+        hostWindow.layoutIfNeeded()
+        pinnedHost.layoutSubtreeIfNeeded()
+
+        let scrollViewsWithOneWaiting = findScrollViews(in: pinnedHost)
+        #expect(scrollViewsWithOneWaiting.count == 1)
+        if let bodyScroll = scrollViewsWithOneWaiting.first {
+            // Body scroll view must sit below the pinned waiting banner, strictly shorter than full body budget.
+            #expect(bodyScroll.frame.height < DesignTokens.expandedMaxHeight - 38 - 40)
+        }
+
+        // Even with 6 waiting banners + 100 expanded subagents, total height stays strictly capped.
+        denseStore.applySnapshot(
+            EtaSnapshot(generatedAt: DemoFixtures.referenceNowISO, tasks: waitingBanners + [denseTask])
+        )
+        let extremeHost = NSHostingView(rootView: FloatingHudRootView(store: denseStore, useSystemBackdrop: false))
+        extremeHost.layoutSubtreeIfNeeded()
+        #expect(extremeHost.fittingSize.height <= maxFloatingWindowHeight)
     }
 }

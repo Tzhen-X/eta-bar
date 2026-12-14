@@ -651,11 +651,31 @@ export async function readT3State(options = {}) {
       const pendingReqs = pendingRequestsByThread.get(threadId) ?? [];
       const threadSubagents = subagentsByThread.get(threadId) ?? [];
 
+      const latestRunStartMs = latestRun?.requestedAt
+        ? Date.parse(latestRun.requestedAt)
+        : Number.NaN;
       const relevantSubagents = latestRun
         ? threadSubagents
-            .filter(
-              (item) => item.lineageAttached || item.runId === latestRun.runId,
-            )
+            .filter((item) => {
+              if (item.runId === latestRun.runId) return true;
+              if (!item.lineageAttached) return false;
+              const st = item.snapshot?.status;
+              if (
+                st === "working" ||
+                st === "waiting_user" ||
+                st === "waiting_background"
+              ) {
+                return true;
+              }
+              if (!Number.isFinite(latestRunStartMs)) return true;
+              const subUpdatedMs = Date.parse(
+                item.snapshot?.updatedAt ?? item.snapshot?.startedAt ?? "",
+              );
+              return (
+                Number.isFinite(subUpdatedMs) &&
+                subUpdatedMs >= latestRunStartMs
+              );
+            })
             .map((item) => item.snapshot)
         : threadSubagents
             .filter((item) => item.lineageAttached || item.runId === null)

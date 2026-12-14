@@ -42,7 +42,7 @@ Software tasks expand unexpectedly when tests fail or edge cases surface. Exact 
 
 ## Key Features
 
-- **Dual Native Apps (`v0.2.0`):**
+- **Dual Native Apps (`v0.2.1`):**
   - **macOS (`macos/`):** SwiftUI + AppKit borderless non-activating floating HUD, optional Notch Wing Dock, monochrome menu bar item, Dock visibility toggle, and native `SMAppService` Launch at Login.
   - **Windows (`windows/`):** `.NET 8` WPF `PerMonitorV2` DPI-aware non-activating floating HUD (`WS_EX_NOACTIVATE`), magnetic edge snapping, smart screen-edge expansion anchoring, System Tray controller, and HKCU Launch at Sign-in.
 - **Obsidian Ceramic 3-Tab Settings & Bilingual UI (`Follow System` / `English` / `简体中文`):**
@@ -98,7 +98,7 @@ cd eta-bar
 pwsh -File .\windows\scripts\package-windows.ps1
 ```
 
-Extract the generated `windows\dist\eta-bar-0.2.0-win-x64.zip` and either run `EtaBar.exe` directly or install to `%LOCALAPPDATA%\Programs\eta-bar` with a Start Menu shortcut:
+Extract the generated `windows\dist\eta-bar-0.2.1-win-x64.zip` and either run `EtaBar.exe` directly or install to `%LOCALAPPDATA%\Programs\eta-bar` with a Start Menu shortcut:
 
 ```powershell
 pwsh -ExecutionPolicy Bypass -File .\Install-EtaBar.ps1 -Launch

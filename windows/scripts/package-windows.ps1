@@ -16,7 +16,7 @@ $coreDir = Join-Path $repoRoot "core"
 if ([string]::IsNullOrWhiteSpace($Version)) {
     [xml]$csproj = Get-Content -LiteralPath $csprojPath -Raw
     $propVersion = ($csproj.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
-    $Version = if ([string]::IsNullOrWhiteSpace($propVersion)) { "0.2.0" } else { $propVersion.Trim() }
+    $Version = if ([string]::IsNullOrWhiteSpace($propVersion)) { "0.2.1" } else { $propVersion.Trim() }
 }
 
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {

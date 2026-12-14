@@ -1,6 +1,6 @@
 {
   "name": "eta-bar-core",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Zero-dependency MCP server, rough ETA/stall engine, and read-only T3 snapshot CLI for eta-bar.",
   "type": "module",
   "license": "MIT",

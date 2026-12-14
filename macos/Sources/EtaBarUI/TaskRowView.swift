@@ -12,6 +12,8 @@ public struct TaskRowView: View {
     public let language: ResolvedLanguage
     public let isSubagentsExpanded: Bool
     public let onToggleSubagents: (() -> Void)?
+    public let isShowingAllSubagents: Bool
+    public let onToggleShowAllSubagents: (() -> Void)?
     public let onOpen: () -> Void
 
     @State private var isHovered = false
@@ -25,6 +27,8 @@ public struct TaskRowView: View {
         language: ResolvedLanguage = .english,
         isSubagentsExpanded: Bool = true,
         onToggleSubagents: (() -> Void)? = nil,
+        isShowingAllSubagents: Bool = false,
+        onToggleShowAllSubagents: (() -> Void)? = nil,
         onOpen: @escaping () -> Void = {}
     ) {
         self.task = task
@@ -35,6 +39,8 @@ public struct TaskRowView: View {
         self.language = language
         self.isSubagentsExpanded = isSubagentsExpanded
         self.onToggleSubagents = onToggleSubagents
+        self.isShowingAllSubagents = isShowingAllSubagents
+        self.onToggleShowAllSubagents = onToggleShowAllSubagents
         self.onOpen = onOpen
     }
 
@@ -64,102 +70,125 @@ public struct TaskRowView: View {
         }
     }
 
+    private var subagentPlan: SubagentDisplayPlan {
+        TaskOrdering.subagentDisplayPlan(
+            for: task.subagents,
+            isExpandedAll: isShowingAllSubagents
+        )
+    }
+
     // MARK: - Floating Ceramic HUD Row (`concept-a-floating-hud.png`)
 
     private var floatingRowBody: some View {
-        Button(action: onOpen) {
-            VStack(alignment: .leading, spacing: 6) {
-                // Line 1: 7pt status dot + title on left; bold tabular ETA (or Stalled Xm) on right.
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    StatusDotView(color: statusDotColor, size: 7, glowRadius: 4)
-                        .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 3.5 }
+        let plan = subagentPlan
+        return VStack(alignment: .leading, spacing: 6) {
+            Button(action: onOpen) {
+                VStack(alignment: .leading, spacing: 6) {
+                    // Line 1: 7pt status dot + title on left; bold tabular ETA (or Stalled Xm) on right.
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        StatusDotView(color: statusDotColor, size: 7, glowRadius: 4)
+                            .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 3.5 }
 
-                    Text(task.title)
-                        .font(DesignTokens.taskTitleFont)
-                        .foregroundStyle(DesignTokens.inkPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    Spacer(minLength: 8)
-
-                    if task.stalled {
-                        Text(task.stalledReadout(relativeTo: referenceNow, snapshotGeneratedAt: snapshotGeneratedAt, language: language))
-                            .font(DesignTokens.compactEtaFont)
-                            .foregroundStyle(DesignTokens.accentAttention)
-                            .fixedSize()
-                    } else if !task.eta.scopeExpanded {
-                        Text(headerEtaLabel)
-                            .font(DesignTokens.etaHeroFont)
+                        Text(task.title)
+                            .font(DesignTokens.taskTitleFont)
                             .foregroundStyle(DesignTokens.inkPrimary)
-                            .fixedSize()
-                    }
-                }
-
-                // Line 2 (indented 14pt to align cleanly with title): stage / scope-expanded caption + percent%.
-                if !task.stalled {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(subtitleText)
-                            .font(task.eta.scopeExpanded ? DesignTokens.anomalyCaptionFont : DesignTokens.stageSubtitleFont)
-                            .foregroundStyle(DesignTokens.inkSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
 
-                        Spacer(minLength: 6)
+                        Spacer(minLength: 8)
 
-                        if let pct = task.clampedPercent {
-                            Text("\(pct)%")
-                                .font(DesignTokens.percentCaptionFont)
-                                .foregroundStyle(DesignTokens.inkSecondary)
+                        if task.stalled {
+                            Text(task.stalledReadout(relativeTo: referenceNow, snapshotGeneratedAt: snapshotGeneratedAt, language: language))
+                                .font(DesignTokens.compactEtaFont)
+                                .foregroundStyle(DesignTokens.accentAttention)
+                                .fixedSize()
+                        } else if !task.eta.scopeExpanded {
+                            Text(headerEtaLabel)
+                                .font(DesignTokens.etaHeroFont)
+                                .foregroundStyle(DesignTokens.inkPrimary)
                                 .fixedSize()
                         }
                     }
-                    .padding(.leading, DesignTokens.taskContentIndent)
-                }
 
-                // Line 3 (indented 14pt): 5pt progress bar (or 6pt static diagonal stalled hatch).
-                CeramicProgressBar(
-                    percent: task.clampedPercent,
-                    stalled: task.stalled,
-                    peakPercent: peakPercent,
-                    height: task.stalled ? 6 : 5,
-                    fillColor: DesignTokens.accentProgress,
-                    trackColor: DesignTokens.trackBase,
-                    showPeakTick: task.eta.scopeExpanded
-                )
-                .padding(.leading, DesignTokens.taskContentIndent)
-                .padding(.top, task.stalled ? 2 : 1)
+                    // Line 2 (indented 14pt to align cleanly with title): stage / scope-expanded caption + percent%.
+                    if !task.stalled {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(subtitleText)
+                                .font(task.eta.scopeExpanded ? DesignTokens.anomalyCaptionFont : DesignTokens.stageSubtitleFont)
+                                .foregroundStyle(DesignTokens.inkSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
 
-                // Optional subagent branches indented cleanly under the progress bar.
-                if !task.subagents.isEmpty {
-                    VStack(alignment: .leading, spacing: 7) {
-                        ForEach(task.subagents) { subagent in
-                            SubagentRowView(subagent: subagent, compactInline: false, language: language)
+                            Spacer(minLength: 6)
+
+                            if let pct = task.clampedPercent {
+                                Text("\(pct)%")
+                                    .font(DesignTokens.percentCaptionFont)
+                                    .foregroundStyle(DesignTokens.inkSecondary)
+                                    .fixedSize()
+                            }
                         }
+                        .padding(.leading, DesignTokens.taskContentIndent)
                     }
-                    .padding(.leading, DesignTokens.taskContentIndent + 2)
-                    .padding(.top, 5)
+
+                    // Line 3 (indented 14pt): 5pt progress bar (or 6pt static diagonal stalled hatch).
+                    CeramicProgressBar(
+                        percent: task.clampedPercent,
+                        stalled: task.stalled,
+                        peakPercent: peakPercent,
+                        height: task.stalled ? 6 : 5,
+                        fillColor: DesignTokens.accentProgress,
+                        trackColor: DesignTokens.trackBase,
+                        showPeakTick: task.eta.scopeExpanded
+                    )
+                    .padding(.leading, DesignTokens.taskContentIndent)
+                    .padding(.top, task.stalled ? 2 : 1)
                 }
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.white.opacity(isHovered ? 0.05 : 0))
-            )
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            // Optional subagent branches indented cleanly under the progress bar (folded beyond 4 rows).
+            if !plan.visible.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(plan.visible) { subagent in
+                        Button(action: onOpen) {
+                            SubagentRowView(subagent: subagent, compactInline: false, language: language)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if plan.canToggle {
+                        SubagentFoldToggleRow(
+                            plan: plan,
+                            language: language,
+                            action: { onToggleShowAllSubagents?() }
+                        )
+                    }
+                }
+                .padding(.leading, DesignTokens.taskContentIndent + 2)
+                .padding(.top, 5)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.white.opacity(isHovered ? 0.05 : 0))
+        )
         .onHover { hovering in
             isHovered = hovering
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilitySummary)
     }
 
     // MARK: - Top Notch Popover Tray Row (`concept-a-notch-ceramic.png`)
 
     private var notchRowBody: some View {
-        HStack(alignment: .top, spacing: 10) {
+        let plan = subagentPlan
+        return HStack(alignment: .top, spacing: 10) {
             if !task.subagents.isEmpty {
                 Button {
                     onToggleSubagents?()
@@ -176,82 +205,99 @@ public struct TaskRowView: View {
                     .frame(width: 14)
             }
 
-            Button(action: onOpen) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(task.title)
-                            .font(DesignTokens.taskTitleFont)
-                            .foregroundStyle(DesignTokens.inkPrimary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+            VStack(alignment: .leading, spacing: 6) {
+                Button(action: onOpen) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(task.title)
+                                .font(DesignTokens.taskTitleFont)
+                                .foregroundStyle(DesignTokens.inkPrimary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
 
-                        Spacer(minLength: 8)
+                            Spacer(minLength: 8)
 
-                        if task.stalled {
-                            Text(task.stalledReadout(relativeTo: referenceNow, snapshotGeneratedAt: snapshotGeneratedAt, language: language))
-                                .font(DesignTokens.compactEtaFont)
-                                .foregroundStyle(DesignTokens.accentAttention)
-                                .fixedSize()
-                        } else if task.eta.scopeExpanded {
-                            Text(subtitleText)
-                                .font(DesignTokens.anomalyCaptionFont)
+                            if task.stalled {
+                                Text(task.stalledReadout(relativeTo: referenceNow, snapshotGeneratedAt: snapshotGeneratedAt, language: language))
+                                    .font(DesignTokens.compactEtaFont)
+                                    .foregroundStyle(DesignTokens.accentAttention)
+                                    .fixedSize()
+                            } else if task.eta.scopeExpanded {
+                                Text(subtitleText)
+                                    .font(DesignTokens.anomalyCaptionFont)
+                                    .foregroundStyle(DesignTokens.inkSecondary)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            } else {
+                                Text(headerEtaLabel)
+                                    .font(DesignTokens.etaHeroFont)
+                                    .foregroundStyle(DesignTokens.inkPrimary)
+                                    .fixedSize()
+                            }
+                        }
+
+                        if !task.stalled, !task.eta.scopeExpanded, let stage = nonEmptyStage {
+                            Text(stage)
+                                .font(DesignTokens.stageSubtitleFont)
                                 .foregroundStyle(DesignTokens.inkSecondary)
                                 .lineLimit(1)
-                                .fixedSize()
-                        } else {
-                            Text(headerEtaLabel)
-                                .font(DesignTokens.etaHeroFont)
-                                .foregroundStyle(DesignTokens.inkPrimary)
-                                .fixedSize()
+                                .truncationMode(.tail)
+                        }
+
+                        HStack(spacing: 10) {
+                            CeramicProgressBar(
+                                percent: task.clampedPercent,
+                                stalled: task.stalled,
+                                peakPercent: peakPercent,
+                                height: task.stalled ? 6 : 5,
+                                fillColor: DesignTokens.accentProgress,
+                                trackColor: DesignTokens.trackBase,
+                                showPeakTick: task.eta.scopeExpanded
+                            )
+
+                            if !task.stalled, let pct = task.clampedPercent {
+                                Text("\(pct)%")
+                                    .font(DesignTokens.percentCaptionFont)
+                                    .foregroundStyle(DesignTokens.inkSecondary)
+                                    .fixedSize()
+                                    .frame(minWidth: 32, alignment: .trailing)
+                            }
                         }
                     }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
 
-                    if !task.stalled, !task.eta.scopeExpanded, let stage = nonEmptyStage {
-                        Text(stage)
-                            .font(DesignTokens.stageSubtitleFont)
-                            .foregroundStyle(DesignTokens.inkSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-
-                    HStack(spacing: 10) {
-                        CeramicProgressBar(
-                            percent: task.clampedPercent,
-                            stalled: task.stalled,
-                            peakPercent: peakPercent,
-                            height: task.stalled ? 6 : 5,
-                            fillColor: DesignTokens.accentProgress,
-                            trackColor: DesignTokens.trackBase,
-                            showPeakTick: task.eta.scopeExpanded
-                        )
-
-                        if !task.stalled, let pct = task.clampedPercent {
-                            Text("\(pct)%")
-                                .font(DesignTokens.percentCaptionFont)
-                                .foregroundStyle(DesignTokens.inkSecondary)
-                                .fixedSize()
-                                .frame(minWidth: 32, alignment: .trailing)
-                        }
-                    }
-
-                    if !task.subagents.isEmpty, isSubagentsExpanded {
+                if !plan.visible.isEmpty, isSubagentsExpanded {
+                    VStack(alignment: .leading, spacing: 5) {
                         HStack(alignment: .top, spacing: 8) {
                             // Clean continuous vertical tree rail matching `concept-a-notch-ceramic.png`.
-                            NotchSubagentTreeRail(rowCount: task.subagents.count)
+                            NotchSubagentTreeRail(rowCount: plan.visible.count)
                             VStack(alignment: .leading, spacing: 7) {
-                                ForEach(task.subagents) { subagent in
-                                    SubagentRowView(subagent: subagent, compactInline: true, language: language)
+                                ForEach(plan.visible) { subagent in
+                                    Button(action: onOpen) {
+                                        SubagentRowView(subagent: subagent, compactInline: true, language: language)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }
-                        .padding(.top, 3)
+
+                        if plan.canToggle {
+                            SubagentFoldToggleRow(
+                                plan: plan,
+                                language: language,
+                                action: { onToggleShowAllSubagents?() }
+                            )
+                            .padding(.leading, 20)
+                        }
                     }
+                    .padding(.top, 3)
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilitySummary)
     }
 
@@ -329,5 +375,51 @@ private struct NotchSubagentTreeRail: View {
         }
         .frame(width: 12, height: CGFloat(max(1, rowCount)) * 22 - 4)
         .accessibilityHidden(true)
+    }
+}
+
+/// Subtle Obsidian Ceramic inline toggle row for folded subagent lists (> 4 rows).
+private struct SubagentFoldToggleRow: View {
+    let plan: SubagentDisplayPlan
+    let language: ResolvedLanguage
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    private var labelText: String {
+        plan.isExpandedAll
+            ? CoreStrings.collapseSubagentsLabel(in: language)
+            : CoreStrings.hiddenSubagentsSummary(plan, in: language)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: plan.isExpandedAll ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(isHovered ? DesignTokens.inkSubtleLight : DesignTokens.inkSecondary)
+                    .frame(width: 9)
+
+                Text(labelText)
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(isHovered ? DesignTokens.inkSubtleLight : DesignTokens.inkSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color.white.opacity(isHovered ? 0.06 : 0))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .accessibilityLabel(labelText)
     }
 }

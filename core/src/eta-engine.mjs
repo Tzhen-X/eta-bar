@@ -63,6 +63,24 @@ function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
+function subagentUrgencyRank(sub) {
+  switch (sub?.status) {
+    case "waiting_user":
+      return 0;
+    case "working":
+      return 1;
+    case "waiting_background":
+      return 2;
+    case "failed":
+    case "interrupted":
+      return 3;
+    case "done":
+      return 4;
+    default:
+      return 5;
+  }
+}
+
 function normalizeSamples(rawSamples) {
   if (!Array.isArray(rawSamples)) return [];
   const normalized = [];
@@ -520,17 +538,23 @@ export function evaluateTaskEta(task, options = {}) {
         }
       : step,
   );
-  const cleanSubagents = subagents.map((sub) =>
-    sub && typeof sub === "object"
-      ? {
-          ...sub,
-          title:
-            sanitizeDisplayText(sub.title ?? sub.id ?? "", 80) ||
-            sanitizeDisplayText(sub.id ?? "", 80),
-          agent: sanitizeDisplayText(sub.agent ?? "subagent", 48) || "subagent",
-        }
-      : sub,
-  );
+  const cleanSubagents = subagents
+    .filter((sub) => sub && typeof sub === "object")
+    .map((sub) => ({
+      ...sub,
+      title:
+        sanitizeDisplayText(sub.title ?? sub.id ?? "", 80) ||
+        sanitizeDisplayText(sub.id ?? "", 80),
+      agent: sanitizeDisplayText(sub.agent ?? "subagent", 48) || "subagent",
+    }))
+    .sort((a, b) => {
+      const rankDiff = subagentUrgencyRank(a) - subagentUrgencyRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      const aMs = parseMs(a.updatedAt ?? a.startedAt, 0);
+      const bMs = parseMs(b.updatedAt ?? b.startedAt, 0);
+      if (aMs !== bMs) return bMs - aMs;
+      return String(a.id ?? "").localeCompare(String(b.id ?? ""));
+    });
 
   return {
     id: String(task.id ?? "unknown"),
