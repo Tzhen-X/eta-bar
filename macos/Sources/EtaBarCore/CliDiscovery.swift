@@ -238,6 +238,10 @@ public enum CliDiscovery {
         for path in standardPaths where isExecutable(path) {
             return path
         }
+        // Login items can start without the user's shell PATH.
+        let home = environment["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let localNode = URL(fileURLWithPath: home).appendingPathComponent(".local/bin/node").path
+        if isExecutable(localNode) { return localNode }
         return "/usr/bin/env"
     }
 

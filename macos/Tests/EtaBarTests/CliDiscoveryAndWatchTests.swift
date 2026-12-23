@@ -338,6 +338,27 @@ struct CliDiscoveryAndWatchTests {
         #expect(watched?.tasks.first?.title == "300000")
     }
 
+    @Test("Login item finds user-local Node without shell PATH")
+    func loginNode() {
+        let binary = CliDiscovery.resolveNodeBinary(
+            environment: ["PATH": "/usr/bin:/bin", "HOME": "/mock-home"],
+            isExecutable: { $0 == "/mock-home/.local/bin/node" }
+        )
+        #expect(binary == "/mock-home/.local/bin/node")
+    }
+
+    @Test("Immediate snapshot failures allow repeated retries", .timeLimit(.minutes(1)))
+    func fastExit() async throws {
+        let client = SnapshotWatchClient(command: CliCommand(executablePath: "/usr/bin/false"))
+        defer { client.stop() }
+        for _ in 0..<20 {
+            do {
+                _ = try await client.fetchSingleSnapshot()
+                Issue.record("Expected command failure")
+            } catch SnapshotClientError.commandFailed { }
+        }
+    }
+
     @Test("IntegrationDiagnostics produces open-source clean MCP snippets and home abbreviations")
     func diagnosticsAndMcpSnippets() {
         #expect(IntegrationDiagnostics.abbreviateHome("/tmp/mock-home/Projects/eta-bar", homeDirectory: "/tmp/mock-home") == "~/Projects/eta-bar")

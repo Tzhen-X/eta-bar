@@ -133,6 +133,11 @@ public final class SnapshotWatchClient: @unchecked Sendable {
             process.standardOutput = stdout
             process.standardError = stderr
 
+            // Observe exit before launch, including fast failures during login.
+            let group = DispatchGroup()
+            group.enter()
+            process.terminationHandler = { _ in group.leave() }
+
             do {
                 guard try registerAndRun(process) else {
                     continuation.resume(throwing: CancellationError())
@@ -144,7 +149,6 @@ public final class SnapshotWatchClient: @unchecked Sendable {
             }
 
             let pipeQueue = DispatchQueue.global(qos: .utility)
-            let group = DispatchGroup()
             let pipeData = LockedPipeData()
 
             group.enter()
@@ -160,7 +164,6 @@ public final class SnapshotWatchClient: @unchecked Sendable {
             }
 
             group.notify(queue: pipeQueue) { [weak self] in
-                process.waitUntilExit()
                 self?.unregisterProcess(process)
 
                 let output = pipeData.snapshot()
