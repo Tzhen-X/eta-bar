@@ -14,6 +14,12 @@ final class EtaBarAppDelegate: NSObject, NSApplicationDelegate {
     private var watchClient: SnapshotWatchClient?
     private var feedTask: Task<Void, Never>?
     private var signalSources: [DispatchSourceSignal] = []
+    private var residentActivity: NSObjectProtocol?
+    private var automaticTerminationDisabled = false
+    private var suddenTerminationDisabled = false
+
+    private static let automaticTerminationReason =
+        "eta-bar monitors active coding tasks and menu bar status while floating HUD is idle-hidden"
 
     init(config: LaunchConfiguration) {
         self.config = config
@@ -49,6 +55,18 @@ final class EtaBarAppDelegate: NSObject, NSApplicationDelegate {
 
         NSApp.setActivationPolicy(store.showInDock ? .regular : .accessory)
         NSApp.mainMenu = buildMainMenu(language: store.resolvedLanguage)
+        if !config.demoMode {
+            // NSSupportsAutomaticTermination=true in Info.plist activates AppKit's automatic
+            // termination tracker so disabling it here explicitly keeps LSApplicationWouldBeTerminatedByTALKey=false.
+            ProcessInfo.processInfo.disableAutomaticTermination(Self.automaticTerminationReason)
+            automaticTerminationDisabled = true
+            ProcessInfo.processInfo.disableSuddenTermination()
+            suddenTerminationDisabled = true
+            residentActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.automaticTerminationDisabled, .suddenTerminationDisabled],
+                reason: Self.automaticTerminationReason
+            )
+        }
 
         let panelController = HudPanelController(store: store)
         let statusBarController = StatusBarController(store: store)
@@ -93,6 +111,10 @@ final class EtaBarAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        .terminateNow
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -253,6 +275,18 @@ final class EtaBarAppDelegate: NSObject, NSApplicationDelegate {
             source.cancel()
         }
         signalSources.removeAll()
+        if let residentActivity {
+            ProcessInfo.processInfo.endActivity(residentActivity)
+            self.residentActivity = nil
+        }
+        if automaticTerminationDisabled {
+            ProcessInfo.processInfo.enableAutomaticTermination(Self.automaticTerminationReason)
+            automaticTerminationDisabled = false
+        }
+        if suddenTerminationDisabled {
+            ProcessInfo.processInfo.enableSuddenTermination()
+            suddenTerminationDisabled = false
+        }
     }
 }
 

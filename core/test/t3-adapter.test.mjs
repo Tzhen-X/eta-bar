@@ -781,3 +781,165 @@ test("t3-adapter drops stale terminal lineage subagents from earlier runs while 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("t3-adapter keeps completed/visited parent active while async subagents are running or waiting_user", async (t) => {
+  const DatabaseSync = await loadDatabaseSync();
+  if (!DatabaseSync) {
+    t.skip("read-only node:sqlite unavailable on this Node runtime");
+    return;
+  }
+
+  const dir = mkdtempSync(join(tmpdir(), "eta-bar-t3-async-subagent-"));
+  const dbPath = join(dir, "statev2.sqlite");
+  try {
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE orchestration_v2_projection_threads (
+        thread_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        default_provider TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        archived_at TEXT,
+        deleted_at TEXT,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE orchestration_v2_projection_runs (
+        run_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        provider TEXT NOT NULL,
+        provider_instance_id TEXT,
+        status TEXT NOT NULL,
+        requested_at TEXT NOT NULL,
+        completed_at TEXT,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE orchestration_v2_projection_subagents (
+        subagent_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        run_id TEXT,
+        node_id TEXT,
+        provider TEXT,
+        child_thread_id TEXT,
+        status TEXT NOT NULL,
+        started_at TEXT,
+        completed_at TEXT,
+        updated_at TEXT,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE orchestration_v2_projection_plans (
+        plan_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        run_id TEXT,
+        node_id TEXT,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE orchestration_v2_projection_runtime_requests (
+        request_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        node_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        resolved_at TEXT,
+        payload_json TEXT NOT NULL
+      );
+
+      INSERT INTO orchestration_v2_projection_threads VALUES
+        ('p-bg', 'p1', 'Parent awaiting subagent', 'codex', '2026-12-25T10:00:00.000Z', '2026-12-25T10:02:00.000Z', NULL, NULL, '{"lastVisitedAt":"2026-12-25T10:03:00.000Z","settledAt":"2026-12-25T10:03:00.000Z"}'),
+        ('c-bg', 'p1', 'Async worker', 'dsh', '2026-12-25T10:01:00.000Z', '2026-12-25T10:15:00.000Z', NULL, NULL, '{"lineage":{"parentThreadId":"p-bg","relationshipToParent":"subagent"}}'),
+        ('p-wait', 'p1', 'Parent with blocked child', 'codex', '2026-12-25T10:00:00.000Z', '2026-12-25T10:02:00.000Z', NULL, NULL, '{"lastVisitedAt":"2026-12-25T10:03:00.000Z"}'),
+        ('c-wait', 'p1', 'Child awaiting approval', 'codex', '2026-12-25T10:01:00.000Z', '2026-12-25T10:12:00.000Z', NULL, NULL, '{"lineage":{"parentThreadId":"p-wait","relationshipToParent":"subagent"}}');
+
+      INSERT INTO orchestration_v2_projection_runs VALUES
+        ('r-bg-1', 'p-bg', 1, 'codex', NULL, 'completed', '2026-12-25T10:00:00.000Z', '2026-12-25T10:01:30.000Z', '{}'),
+        ('r-bg-2', 'p-bg', 2, 'codex', NULL, 'completed', '2026-12-25T10:01:40.000Z', '2026-12-25T10:02:00.000Z', '{}'),
+        ('r-c-bg', 'c-bg', 1, 'dsh', NULL, 'running', '2026-12-25T10:01:00.000Z', NULL, '{}'),
+        ('r-wait-1', 'p-wait', 1, 'codex', NULL, 'completed', '2026-12-25T10:00:00.000Z', '2026-12-25T10:02:00.000Z', '{}'),
+        ('r-c-wait', 'c-wait', 1, 'codex', NULL, 'running', '2026-12-25T10:01:00.000Z', NULL, '{}');
+
+      INSERT INTO orchestration_v2_projection_subagents VALUES
+        ('sub-bg', 'p-bg', 'r-bg-1', 'n1', 'dsh', 'c-bg', 'running', '2026-12-25T10:01:00.000Z', NULL, '2026-12-25T10:01:00.000Z', '{}'),
+        ('sub-wait', 'p-wait', 'r-wait-1', 'n1', 'codex', 'c-wait', 'running', '2026-12-25T10:01:00.000Z', NULL, '2026-12-25T10:01:00.000Z', '{}');
+
+      INSERT INTO orchestration_v2_projection_runtime_requests VALUES
+        ('req-c-wait', 'c-wait', 'n2', 'approval', 'pending', '2026-12-25T10:12:00.000Z', NULL, '{}');
+    `);
+    db.close();
+
+    const projections = await readT3Projections({ dbPath });
+    const byId = new Map(projections.map((p) => [p.threadId, p]));
+
+    const bg = byId.get("p-bg");
+    assert.ok(bg, "Parent with running carryover subagent must remain projected");
+    assert.equal(bg.status, "waiting_background");
+    assert.equal(bg.seenByUser, null);
+    assert.equal(bg.completedAt, null);
+    assert.equal(bg.updatedAt, "2026-12-25T10:15:00.000Z");
+    assert.equal(bg.subagents.length, 1);
+    assert.equal(bg.subagents[0].status, "working");
+    assert.equal(bg.subagents[0].updatedAt, "2026-12-25T10:15:00.000Z");
+
+    const waiting = byId.get("p-wait");
+    assert.ok(waiting);
+    assert.equal(waiting.status, "waiting_user");
+    assert.equal(waiting.seenByUser, null);
+    assert.equal(waiting.subagents[0].status, "waiting_user");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("readT3State applies PRAGMA busy_timeout and flags transientError on SQLite failures", async (t) => {
+  const RealDatabaseSync = await loadDatabaseSync();
+  if (!RealDatabaseSync) {
+    t.skip("read-only node:sqlite unavailable on this Node runtime");
+    return;
+  }
+
+  const dir = mkdtempSync(join(tmpdir(), "eta-bar-t3-busy-"));
+  const dbPath = join(dir, "statev2.sqlite");
+  try {
+    createFixtureDb(RealDatabaseSync, dbPath);
+
+    const executedPragmas = [];
+    class BusyTrackingDb extends RealDatabaseSync {
+      exec(sql) {
+        executedPragmas.push(sql);
+        return super.exec(sql);
+      }
+    }
+
+    const okState = await readT3State({
+      dbPath,
+      busyTimeoutMs: 2500,
+      DatabaseSync: BusyTrackingDb,
+    });
+    assert.ok(
+      executedPragmas.includes("PRAGMA busy_timeout = 2500"),
+      `Expected busy_timeout pragma, got: ${JSON.stringify(executedPragmas)}`,
+    );
+    assert.equal(Boolean(okState.transientError), false);
+    assert.ok(okState.projections.length > 0);
+
+    class BusyFailingDb {
+      constructor() {
+        throw new Error("database is locked (SQLITE_BUSY)");
+      }
+    }
+
+    const failedState = await readT3State({
+      dbPath,
+      DatabaseSync: BusyFailingDb,
+    });
+    assert.equal(failedState.transientError, true);
+    assert.deepEqual(failedState.projections, []);
+    assert.match(failedState.error ?? "", /SQLITE_BUSY/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

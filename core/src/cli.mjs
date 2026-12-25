@@ -101,12 +101,20 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
 
     let lastSig = null;
     let running = false;
+    const t3StateCache = {
+      lastGood: null,
+      consecutiveErrors: 0,
+      maxStaleErrors: 5,
+    };
 
     const emitIfChanged = async () => {
       if (running) return;
       running = true;
       try {
-        const snapshot = await buildSnapshotFn({ stallThresholdMs });
+        const snapshot = await buildSnapshotFn({
+          stallThresholdMs,
+          t3StateCache,
+        });
         const sig = snapshotSignature(snapshot);
         if (sig !== lastSig) {
           lastSig = sig;

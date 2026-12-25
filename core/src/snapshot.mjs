@@ -99,6 +99,14 @@ function mergeMcpAndT3(mcpTask, session, t3) {
 
   const t3IsTerminal = TERMINAL_STATUSES.has(t3.status);
   const mcpIsTerminal = TERMINAL_STATUSES.has(status);
+  const t3HasActiveSubagent =
+    Array.isArray(t3.subagents) &&
+    t3.subagents.some(
+      (sub) =>
+        sub?.status === "working" ||
+        sub?.status === "waiting_user" ||
+        sub?.status === "waiting_background",
+    );
   const mcpRunId = mcpTask.runId ?? session.runId ?? null;
   const sameExplicitRun = Boolean(mcpRunId && t3.runId && mcpRunId === t3.runId);
   const t3OverridesOptimisticDone =
@@ -120,12 +128,28 @@ function mergeMcpAndT3(mcpTask, session, t3) {
     if (t3OverridesOptimisticDone || !stage) {
       stage = deriveT3Stage(t3) ?? stage;
     }
-  } else if (!mcpIsTerminal && t3.status === "waiting_user") {
+  } else if (
+    (!mcpIsTerminal || t3HasActiveSubagent) &&
+    t3.status === "waiting_user"
+  ) {
     status = "waiting_user";
-    if (!stage) stage = "Waiting for user input";
-  } else if (status === "working" && t3.status === "waiting_background") {
+    if (mcpIsTerminal || !stage) {
+      stage = deriveT3Stage(t3) ?? "Waiting for user input";
+    }
+    if (t3CompletedOrUpdatedMs > mcpUpdatedMs) {
+      updatedAt = t3.updatedAt ?? updatedAt;
+    }
+  } else if (
+    (status === "working" || (mcpIsTerminal && t3HasActiveSubagent)) &&
+    t3.status === "waiting_background"
+  ) {
     status = "waiting_background";
-    if (!stage) stage = "Waiting on subagents";
+    if (mcpIsTerminal || !stage) {
+      stage = deriveT3Stage(t3) ?? "Waiting on subagents";
+    }
+    if (t3CompletedOrUpdatedMs > mcpUpdatedMs) {
+      updatedAt = t3.updatedAt ?? updatedAt;
+    }
   }
 
   const startedAt =
@@ -196,13 +220,38 @@ export async function buildSnapshot(options = {}) {
       ? options.terminalRetentionMs
       : DEFAULT_TERMINAL_RETENTION_MS;
 
-  const [sessions, t3State] = await Promise.all([
+  const readT3StateFn = options.readT3State ?? readT3State;
+  const [sessions, rawT3State] = await Promise.all([
     Promise.resolve(listSessions({ homeDir: options.homeDir })),
-    readT3State({
+    readT3StateFn({
       dbPath: options.dbPath,
       dataDir: options.dataDir,
+      busyTimeoutMs: options.busyTimeoutMs,
     }),
   ]);
+
+  let t3State = rawT3State;
+  const t3StateCache = options.t3StateCache;
+  if (t3StateCache && typeof t3StateCache === "object") {
+    const maxStaleErrors =
+      typeof t3StateCache.maxStaleErrors === "number" &&
+      t3StateCache.maxStaleErrors >= 0
+        ? t3StateCache.maxStaleErrors
+        : 5;
+    if (rawT3State?.transientError) {
+      t3StateCache.consecutiveErrors =
+        (t3StateCache.consecutiveErrors ?? 0) + 1;
+      if (
+        t3StateCache.lastGood &&
+        t3StateCache.consecutiveErrors <= maxStaleErrors
+      ) {
+        t3State = t3StateCache.lastGood;
+      }
+    } else {
+      t3StateCache.consecutiveErrors = 0;
+      t3StateCache.lastGood = rawT3State;
+    }
+  }
 
   const t3Projections = t3State.projections ?? [];
   const suppressedThreadIds = t3State.suppressedThreadIds ?? new Set();

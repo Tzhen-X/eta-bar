@@ -173,6 +173,34 @@ const EMPTY_T3_STATE = Object.freeze({
   suppressedThreadIds: new Set(),
 });
 
+const DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 1500;
+
+function isActiveSubagentStatus(status) {
+  return (
+    status === "working" ||
+    status === "waiting_user" ||
+    status === "waiting_background"
+  );
+}
+
+function pickLatestIsoTimestamp(...values) {
+  let best = null;
+  let bestMs = Number.NEGATIVE_INFINITY;
+  for (const raw of values) {
+    if (typeof raw !== "string" || raw.trim().length === 0) continue;
+    const ms = Date.parse(raw);
+    if (Number.isFinite(ms)) {
+      if (ms > bestMs) {
+        bestMs = ms;
+        best = raw;
+      }
+    } else if (best === null) {
+      best = raw;
+    }
+  }
+  return best;
+}
+
 /**
  * Strictly read-only reader for T3 Code's `statev2.sqlite` structural metadata.
  * Returns active projections plus `suppressedThreadIds` for archived/deleted threads.
@@ -212,6 +240,17 @@ export async function readT3State(options = {}) {
       return { projections: [], suppressedThreadIds: new Set() };
     }
     db = new DatabaseSync(dbPath, { readOnly: true });
+    const busyTimeoutMs =
+      typeof options.busyTimeoutMs === "number" &&
+      Number.isInteger(options.busyTimeoutMs) &&
+      options.busyTimeoutMs >= 0
+        ? options.busyTimeoutMs
+        : DEFAULT_SQLITE_BUSY_TIMEOUT_MS;
+    try {
+      db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
+    } catch {
+      // Ignore if a custom DatabaseSync test double does not accept PRAGMA busy_timeout.
+    }
 
     const tableRows = db
       .prepare(
@@ -486,17 +525,56 @@ export async function readT3State(options = {}) {
     const childThreadIds = new Set();
     const subagentsByThread = new Map();
     for (const row of db.prepare(subagentSql).all()) {
-      if (row.childThreadId != null && String(row.childThreadId).trim() !== "") {
-        childThreadIds.add(String(row.childThreadId));
+      const childThreadId =
+        row.childThreadId != null && String(row.childThreadId).trim() !== ""
+          ? String(row.childThreadId)
+          : null;
+      if (childThreadId) {
+        childThreadIds.add(childThreadId);
       }
       const threadId = String(row.threadId);
       if (!activeThreadMeta.has(threadId)) continue;
       if (!subagentsByThread.has(threadId)) subagentsByThread.set(threadId, []);
       const childTitle =
-        row.childThreadId && threadTitleById.has(String(row.childThreadId))
-          ? threadTitleById.get(String(row.childThreadId))
+        childThreadId && threadTitleById.has(childThreadId)
+          ? threadTitleById.get(childThreadId)
           : null;
-      const status = normalizeSubagentStatus(row.status);
+      const childThread = childThreadId
+        ? combinedByThreadId.get(childThreadId) ?? null
+        : null;
+      const childPendingReqs = childThreadId
+        ? pendingRequestsByThread.get(childThreadId) ?? []
+        : [];
+      const childHasPendingUser =
+        (childThread?.pendingApprovalCount ?? 0) > 0 ||
+        (childThread?.pendingUserInputCount ?? 0) > 0 ||
+        childPendingReqs.length > 0;
+      let status = normalizeSubagentStatus(row.status);
+      if (
+        (status === "working" || status === "waiting_background") &&
+        childHasPendingUser
+      ) {
+        status = "waiting_user";
+      }
+      const rowStartedAt = row.startedAt
+        ? String(row.startedAt)
+        : row.updatedAt
+          ? String(row.updatedAt)
+          : null;
+      const rowUpdatedAt = row.updatedAt
+        ? String(row.updatedAt)
+        : row.completedAt
+          ? String(row.completedAt)
+          : row.startedAt
+            ? String(row.startedAt)
+            : null;
+      const effectiveUpdatedAt = isActiveSubagentStatus(status)
+        ? pickLatestIsoTimestamp(
+            rowUpdatedAt,
+            childThread?.updatedAt,
+            rowStartedAt,
+          )
+        : rowUpdatedAt;
       subagentsByThread.get(threadId).push({
         runId: row.runId ? String(row.runId) : null,
         snapshot: {
@@ -517,18 +595,8 @@ export async function readT3State(options = {}) {
               : status === "waiting_background"
                 ? "waiting"
                 : "estimating",
-          startedAt: row.startedAt
-            ? String(row.startedAt)
-            : row.updatedAt
-              ? String(row.updatedAt)
-              : null,
-          updatedAt: row.updatedAt
-            ? String(row.updatedAt)
-            : row.completedAt
-              ? String(row.completedAt)
-              : row.startedAt
-                ? String(row.startedAt)
-                : null,
+          startedAt: rowStartedAt,
+          updatedAt: effectiveUpdatedAt,
         },
       });
     }
@@ -657,16 +725,12 @@ export async function readT3State(options = {}) {
       const relevantSubagents = latestRun
         ? threadSubagents
             .filter((item) => {
-              if (item.runId === latestRun.runId) return true;
-              if (!item.lineageAttached) return false;
               const st = item.snapshot?.status;
-              if (
-                st === "working" ||
-                st === "waiting_user" ||
-                st === "waiting_background"
-              ) {
+              if (isActiveSubagentStatus(st)) {
                 return true;
               }
+              if (item.runId === latestRun.runId) return true;
+              if (!item.lineageAttached) return false;
               if (!Number.isFinite(latestRunStartMs)) return true;
               const subUpdatedMs = Date.parse(
                 item.snapshot?.updatedAt ?? item.snapshot?.startedAt ?? "",
@@ -678,7 +742,12 @@ export async function readT3State(options = {}) {
             })
             .map((item) => item.snapshot)
         : threadSubagents
-            .filter((item) => item.lineageAttached || item.runId === null)
+            .filter(
+              (item) =>
+                isActiveSubagentStatus(item.snapshot?.status) ||
+                item.lineageAttached ||
+                item.runId === null,
+            )
             .map((item) => item.snapshot);
 
       if (
@@ -698,14 +767,26 @@ export async function readT3State(options = {}) {
         thread.pendingApprovalCount > 0 ||
         thread.pendingUserInputCount > 0 ||
         pendingReqs.length > 0;
+      const hasWaitingUserSubagent = relevantSubagents.some(
+        (sub) => sub.status === "waiting_user",
+      );
+      const hasActiveSubagent = relevantSubagents.some((sub) =>
+        isActiveSubagentStatus(sub.status),
+      );
 
       let effectiveStatus = runStatus;
       if (runStatus === "working" || runStatus === "waiting_background") {
-        if (hasPendingUser) {
+        if (hasPendingUser || hasWaitingUserSubagent) {
           effectiveStatus = "waiting_user";
         } else if (runStatus === "waiting_background") {
           effectiveStatus = "waiting_background";
         }
+      } else if (hasActiveSubagent) {
+        // Parent turn finished (e.g., async delegate_task returned control),
+        // but at least one subagent is still running or awaiting input.
+        effectiveStatus = hasWaitingUserSubagent
+          ? "waiting_user"
+          : "waiting_background";
       }
 
       // Only associate plans matching the active/latest runId (never leak old-run plans).
@@ -714,21 +795,32 @@ export async function readT3State(options = {}) {
         ? threadPlans.findLast((plan) => plan.runId === latestRun.runId) ?? null
         : threadPlans.findLast((plan) => plan.runId === null) ?? null;
 
+      const isEffectiveTerminal =
+        effectiveStatus === "done" ||
+        effectiveStatus === "failed" ||
+        effectiveStatus === "interrupted";
       const startedAt =
         latestRun?.requestedAt ?? thread.createdAt ?? thread.updatedAt;
-      const updatedAt =
+      const baseUpdatedAt =
         latestRun?.completedAt ??
         thread.updatedAt ??
         latestRun?.requestedAt ??
         thread.createdAt;
-      const completedAt = latestRun?.completedAt ?? null;
+      const updatedAt = hasActiveSubagent
+        ? pickLatestIsoTimestamp(
+            baseUpdatedAt,
+            thread.updatedAt,
+            ...relevantSubagents
+              .filter((sub) => isActiveSubagentStatus(sub.status))
+              .map((sub) => sub.updatedAt ?? sub.startedAt),
+          )
+        : baseUpdatedAt;
+      const completedAt = isEffectiveTerminal
+        ? latestRun?.completedAt ?? null
+        : null;
 
       let seenByUser = null;
-      if (
-        effectiveStatus === "done" ||
-        effectiveStatus === "failed" ||
-        effectiveStatus === "interrupted"
-      ) {
+      if (isEffectiveTerminal) {
         const parsedCompleted = Date.parse(completedAt ?? "");
         const parsedThreadUpdated = Date.parse(thread.updatedAt ?? "");
         const completionMs = Number.isFinite(parsedCompleted)
@@ -771,8 +863,13 @@ export async function readT3State(options = {}) {
     }
 
     return { projections, suppressedThreadIds };
-  } catch {
-    return { projections: [], suppressedThreadIds: new Set() };
+  } catch (err) {
+    return {
+      projections: [],
+      suppressedThreadIds: new Set(),
+      transientError: true,
+      error: err instanceof Error ? err.message : String(err),
+    };
   } finally {
     try {
       db?.close();

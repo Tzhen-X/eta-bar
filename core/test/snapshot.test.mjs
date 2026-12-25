@@ -1011,3 +1011,207 @@ test("M7 & M22: watch recovers from transient snapshot error and emits on cwd/th
   assert.equal(emitted[2].tasks[0].cwd, "/workspace/beta");
   assert.equal(emitted[2].tasks[0].threadId, "thread-beta");
 });
+
+test("buildSnapshot preserves last good T3 state across bounded transient SQLite errors when t3StateCache is supplied", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "eta-bar-snap-cache-"));
+  const nowMs = Date.parse("2026-12-25T12:00:00.000Z");
+  try {
+    const goodState = {
+      projections: [
+        {
+          threadId: "thread-live",
+          runId: "run-live",
+          runStatus: "running",
+          title: "long-running-job",
+          agent: "codex",
+          status: "working",
+          seenByUser: null,
+          startedAt: "2026-12-25T11:55:00.000Z",
+          updatedAt: "2026-12-25T11:59:50.000Z",
+          completedAt: null,
+          cwd: "/workspace/demo",
+          pendingRequests: [],
+          subagents: [],
+          planSteps: [],
+        },
+      ],
+      suppressedThreadIds: new Set(),
+    };
+    const busyState = {
+      projections: [],
+      suppressedThreadIds: new Set(),
+      transientError: true,
+      error: "SQLITE_BUSY",
+    };
+
+    const cache = { lastGood: null, consecutiveErrors: 0, maxStaleErrors: 2 };
+
+    // Poll 1: healthy read populates cache.
+    const snap1 = await buildSnapshot({
+      homeDir: dir,
+      nowMs,
+      t3StateCache: cache,
+      readT3State: async () => goodState,
+    });
+    assert.equal(snap1.tasks.length, 1);
+    assert.equal(snap1.tasks[0].id, "t3-thread-live");
+
+    // Polls 2-3: transient errors within maxStaleErrors preserve last good T3 tasks.
+    const snap2 = await buildSnapshot({
+      homeDir: dir,
+      nowMs: nowMs + 1000,
+      t3StateCache: cache,
+      readT3State: async () => busyState,
+    });
+    assert.equal(snap2.tasks.length, 1);
+    assert.equal(snap2.tasks[0].id, "t3-thread-live");
+
+    const snap3 = await buildSnapshot({
+      homeDir: dir,
+      nowMs: nowMs + 2000,
+      t3StateCache: cache,
+      readT3State: async () => busyState,
+    });
+    assert.equal(snap3.tasks.length, 1);
+
+    // Poll 4: exceeding maxStaleErrors degrades cleanly instead of freezing forever.
+    const snap4 = await buildSnapshot({
+      homeDir: dir,
+      nowMs: nowMs + 3000,
+      t3StateCache: cache,
+      readT3State: async () => busyState,
+    });
+    assert.equal(snap4.tasks.length, 0);
+
+    // Poll 5: recovery resets error streak and restores live tasks.
+    const snap5 = await buildSnapshot({
+      homeDir: dir,
+      nowMs: nowMs + 4000,
+      t3StateCache: cache,
+      readT3State: async () => goodState,
+    });
+    assert.equal(snap5.tasks.length, 1);
+    assert.equal(cache.consecutiveErrors, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("buildSnapshot keeps merged MCP-terminal task active when T3 reports live waiting_user or waiting_background subagents", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "eta-bar-snap-mcp-sub-"));
+  const startMs = Date.parse("2026-12-25T12:00:00.000Z");
+  // Simulate 16 minutes later (past DEFAULT_TERMINAL_RETENTION_MS = 15m).
+  const nowMs = startMs + 16 * 60 * 1000;
+
+  try {
+    upsertTaskProgress(
+      "mcp-wait-child",
+      {
+        percent: 100,
+        status: "done",
+        title: "parent-approval-task",
+        threadId: "thread-wait-child",
+        runId: "run-wait-1",
+        agent: "codex",
+      },
+      { homeDir: dir, nowMs: startMs + 30_000 },
+    );
+
+    upsertTaskProgress(
+      "mcp-bg-child",
+      {
+        percent: 100,
+        status: "done",
+        title: "parent-bg-task",
+        threadId: "thread-bg-child",
+        runId: "run-bg-1",
+        agent: "codex",
+      },
+      { homeDir: dir, nowMs: startMs + 30_000 },
+    );
+
+    const t3State = {
+      projections: [
+        {
+          threadId: "thread-wait-child",
+          runId: "run-wait-1",
+          runStatus: "completed",
+          title: "parent-approval-task",
+          agent: "codex",
+          status: "waiting_user",
+          seenByUser: null,
+          startedAt: "2026-12-25T12:00:00.000Z",
+          updatedAt: "2026-12-25T12:15:30.000Z",
+          completedAt: null,
+          cwd: "/workspace/demo",
+          pendingRequests: [],
+          subagents: [
+            {
+              id: "sub-wait",
+              title: "child-approval",
+              agent: "dsh",
+              status: "waiting_user",
+              percent: null,
+              etaLabel: "estimating",
+              startedAt: "2026-12-25T12:00:10.000Z",
+              updatedAt: "2026-12-25T12:15:30.000Z",
+            },
+          ],
+          planSteps: [],
+        },
+        {
+          threadId: "thread-bg-child",
+          runId: "run-bg-1",
+          runStatus: "completed",
+          title: "parent-bg-task",
+          agent: "codex",
+          status: "waiting_background",
+          seenByUser: null,
+          startedAt: "2026-12-25T12:00:00.000Z",
+          updatedAt: "2026-12-25T12:15:40.000Z",
+          completedAt: null,
+          cwd: "/workspace/demo",
+          pendingRequests: [],
+          subagents: [
+            {
+              id: "sub-bg",
+              title: "child-worker",
+              agent: "dsh",
+              status: "working",
+              percent: null,
+              etaLabel: "estimating",
+              startedAt: "2026-12-25T12:00:10.000Z",
+              updatedAt: "2026-12-25T12:15:40.000Z",
+            },
+          ],
+          planSteps: [],
+        },
+      ],
+      suppressedThreadIds: new Set(),
+    };
+
+    const snapshot = await buildSnapshot({
+      homeDir: dir,
+      nowMs,
+      readT3State: async () => t3State,
+    });
+    const byId = new Map(snapshot.tasks.map((task) => [task.id, task]));
+
+    const waitTask = byId.get("mcp-wait-child");
+    assert.ok(waitTask, "Waiting subagent must keep merged MCP-done parent visible past 15m");
+    assert.equal(waitTask.source, "merged");
+    assert.equal(waitTask.status, "waiting_user");
+    assert.equal(waitTask.needsAttention, true);
+    assert.equal(waitTask.seenByUser, null);
+    assert.equal(waitTask.subagents[0].status, "waiting_user");
+
+    const bgTask = byId.get("mcp-bg-child");
+    assert.ok(bgTask, "Working subagent must keep merged MCP-done parent visible past 15m");
+    assert.equal(bgTask.source, "merged");
+    assert.equal(bgTask.status, "waiting_background");
+    assert.equal(bgTask.seenByUser, null);
+    assert.equal(bgTask.subagents[0].status, "working");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
