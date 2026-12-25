@@ -259,6 +259,119 @@ struct SecurityHardeningTests {
         #expect(resolvedPath == CliCommand(executablePath: pathEtaBar.path))
     }
 
+    @Test("Remote tasks route all preferences with explicit environmentId and never fall through to local apps or cwd")
+    @MainActor
+    func remoteTaskFocusIsolation() throws {
+        let fm = FileManager.default
+        let fakeHome = fm.temporaryDirectory.appendingPathComponent("eta-bar-remote-focus-\(UUID().uuidString)", isDirectory: true)
+        let t3Dir = fakeHome.appendingPathComponent(".t3/userdata", isDirectory: true)
+        let localDir = fakeHome.appendingPathComponent("local-work", isDirectory: true)
+        try fm.createDirectory(at: t3Dir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: localDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: fakeHome) }
+
+        // Deliberately omit local `environment-id`, but provide loopback server runtime.
+        try "{\"origin\":\"http://127.0.0.1:3773\"}".write(
+            to: t3Dir.appendingPathComponent("server-runtime.json"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let remoteTask = TaskSnapshot(
+            id: "ext:remote-box:t3-1",
+            source: .t3,
+            title: "remote-task",
+            agent: "codex",
+            status: .working,
+            cwd: localDir.path,
+            threadId: "thread-remote-1",
+            environmentId: "remote-env-1",
+            environmentLabel: "remote-box",
+            isRemote: true
+        )
+
+        // 1. Desktop / Auto uses remote environmentId even without local environment-id file.
+        var openedURLs: [URL] = []
+        var activatedApps: [[String]] = []
+        let okDesktop = TaskFocusAction.open(
+            task: remoteTask,
+            preference: .desktopApp,
+            homeDirectory: fakeHome,
+            directoryProbe: { _ in DirectoryProbeResult(isDirectory: true, isPackage: false, volumeIsLocal: true) },
+            openURL: { url in openedURLs.append(url); return true },
+            canOpenURL: { _ in true },
+            activateApp: { names in activatedApps.append(names); return true },
+            launchApp: { _ in return true }
+        )
+        #expect(okDesktop == true)
+        #expect(openedURLs.last?.absoluteString == "t3code://threads/remote-env-1/thread-remote-1")
+        #expect(activatedApps.isEmpty)
+
+        // 2. LocalWeb routes to loopback web URL with the remote environmentId.
+        openedURLs.removeAll()
+        let okWeb = TaskFocusAction.open(
+            task: remoteTask,
+            preference: .localWeb,
+            homeDirectory: fakeHome,
+            directoryProbe: { _ in DirectoryProbeResult(isDirectory: true, isPackage: false, volumeIsLocal: true) },
+            openURL: { url in openedURLs.append(url); return true },
+            canOpenURL: { _ in true },
+            activateApp: { names in activatedApps.append(names); return true },
+            launchApp: { _ in return true }
+        )
+        #expect(okWeb == true)
+        #expect(openedURLs.last?.absoluteString == "http://127.0.0.1:3773/remote-env-1/thread-remote-1")
+        #expect(activatedApps.isEmpty)
+
+        // 3. When remote jump fails, never activate local apps or open local cwd.
+        openedURLs.removeAll()
+        let failedRemote = TaskFocusAction.open(
+            task: remoteTask,
+            preference: .desktopApp,
+            homeDirectory: fakeHome,
+            directoryProbe: { _ in DirectoryProbeResult(isDirectory: true, isPackage: false, volumeIsLocal: true) },
+            openURL: { url in openedURLs.append(url); return false },
+            canOpenURL: { _ in false },
+            activateApp: { names in activatedApps.append(names); return true },
+            launchApp: { _ in return true }
+        )
+        #expect(failedRemote == false)
+        #expect(openedURLs.isEmpty)
+        #expect(activatedApps.isEmpty)
+
+        // 4. Remote task missing environmentId returns false even when local environment-id exists.
+        try "local-env-99".write(
+            to: t3Dir.appendingPathComponent("environment-id"),
+            atomically: true,
+            encoding: .utf8
+        )
+        let missingEnvRemote = TaskSnapshot(
+            id: "ext:remote-box:t3-2",
+            source: .t3,
+            title: "remote-no-env",
+            agent: "codex",
+            status: .working,
+            cwd: localDir.path,
+            threadId: "thread-remote-2",
+            environmentId: nil,
+            environmentLabel: "remote-box",
+            isRemote: true
+        )
+        let blocked = TaskFocusAction.open(
+            task: missingEnvRemote,
+            preference: .auto,
+            homeDirectory: fakeHome,
+            directoryProbe: { _ in DirectoryProbeResult(isDirectory: true, isPackage: false, volumeIsLocal: true) },
+            openURL: { url in openedURLs.append(url); return true },
+            canOpenURL: { _ in true },
+            activateApp: { names in activatedApps.append(names); return true },
+            launchApp: { _ in return true }
+        )
+        #expect(blocked == false)
+        #expect(openedURLs.isEmpty)
+        #expect(activatedApps.isEmpty)
+    }
+
     // MARK: - M13 & M14: Shell POSIX single-quoting, JSONSerialization, and TOML escaping
 
     @Test("M13 & M14: Shell quoting, JSON snippets, and TOML basic strings round-trip special characters safely")

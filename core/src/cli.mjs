@@ -13,6 +13,8 @@ Commands:
 
 Options:
   --json                      Output schemaVersion: 1 JSON (snapshot)
+  --include-meta              Include read-health meta object (snapshot --json)
+  --no-external               Skip importing external snapshots (snapshot)
   --interval-ms <n>           Poll interval in ms (watch, default 1000)
   --stall-ms <n>              Stall threshold in ms (default 180000)
   -h, --help                  Show help
@@ -49,6 +51,9 @@ export function snapshotSignature(snapshot) {
       updatedAt: task.updatedAt,
       cwd: task.cwd ?? null,
       threadId: task.threadId ?? null,
+      environmentId: task.environmentId ?? null,
+      environmentLabel: task.environmentLabel ?? null,
+      isRemote: Boolean(task.isRemote),
     })),
   );
 }
@@ -82,8 +87,14 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
 
   if (command === "snapshot") {
     const asJson = rest.includes("--json");
+    const includeMeta = rest.includes("--include-meta");
+    const includeExternal = !rest.includes("--no-external");
     const stallThresholdMs = parseIntegerFlag(rest, "--stall-ms");
-    const snapshot = await buildSnapshotFn({ stallThresholdMs });
+    const snapshot = await buildSnapshotFn({
+      stallThresholdMs,
+      includeMeta,
+      includeExternal,
+    });
     if (asJson) {
       stdout.write(`${JSON.stringify(snapshot, null, 2)}\n`);
     } else {

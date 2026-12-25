@@ -36,6 +36,10 @@ public struct WaitingBannerView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
 
+                    if let envLabel = task.trimmedEnvironmentLabel {
+                        EnvironmentTagView(label: envLabel, compact: true)
+                    }
+
                     Text(task.waitingReason(in: language))
                         .font(DesignTokens.stageSubtitleFont)
                         .foregroundStyle(DesignTokens.inkSecondary)
@@ -45,11 +49,17 @@ public struct WaitingBannerView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(task.title)
-                        .font(DesignTokens.taskTitleFont)
-                        .foregroundStyle(DesignTokens.inkPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    HStack(spacing: 5) {
+                        Text(task.title)
+                            .font(DesignTokens.taskTitleFont)
+                            .foregroundStyle(DesignTokens.inkPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        if let envLabel = task.trimmedEnvironmentLabel {
+                            EnvironmentTagView(label: envLabel, compact: true)
+                        }
+                    }
 
                     Text(task.waitingReason(in: language))
                         .font(DesignTokens.stageSubtitleFont)

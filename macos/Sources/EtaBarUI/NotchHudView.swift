@@ -120,6 +120,10 @@ public struct NotchWingBarView: View {
                             .foregroundStyle(representative == nil ? DesignTokens.inkSecondary : DesignTokens.inkPrimary)
                             .lineLimit(1)
                             .truncationMode(.tail)
+
+                        if let envLabel = representative?.trimmedEnvironmentLabel {
+                            EnvironmentTagView(label: envLabel, compact: true)
+                        }
                     }
 
                     if let rep = representative {

@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
+  constants as fsConstants,
+  fstatSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -18,6 +20,7 @@ import { dirname, join, resolve } from "node:path";
 export const MAX_SAMPLES = 32;
 export const DEFAULT_COMPLETED_PRUNE_MS = 60 * 60 * 1000;
 export const DEFAULT_STALE_PRUNE_MS = 24 * 60 * 60 * 1000;
+export const DEFAULT_MAX_EXTERNAL_SNAPSHOT_BYTES = 2 * 1024 * 1024;
 export const MAX_DATE_MS = 8.64e15;
 
 const TERMINAL_STATUSES = new Set(["done", "failed", "interrupted"]);
@@ -116,6 +119,110 @@ export function resolveEtaBarHome(homeOverride) {
  */
 export function resolveSessionsDir(homeOverride) {
   return join(resolveEtaBarHome(homeOverride), "state", "sessions");
+}
+
+/**
+ * Resolve the optional read-only external snapshots directory (`<ETA_BAR_HOME>/state/external`).
+ * @param {string} [homeOverride]
+ * @param {string} [externalDirOverride]
+ * @returns {string}
+ */
+export function resolveExternalSnapshotsDir(homeOverride, externalDirOverride) {
+  if (
+    typeof externalDirOverride === "string" &&
+    externalDirOverride.trim().length > 0
+  ) {
+    return resolve(externalDirOverride.trim());
+  }
+  const envDir = process.env.ETA_BAR_EXTERNAL_DIR;
+  if (typeof envDir === "string" && envDir.trim().length > 0) {
+    return resolve(envDir.trim());
+  }
+  return join(resolveEtaBarHome(homeOverride), "state", "external");
+}
+
+/**
+ * Read all valid JSON external snapshot envelopes from `<ETA_BAR_HOME>/state/external`.
+ * Rejects symlinked directories/files and enforces a strict byte cap on the opened fd.
+ * @param {{ homeDir?: string, externalDir?: string, maxBytes?: number }} [options]
+ * @returns {Array<{ sourceKey: string, payload: object }>}
+ */
+export function listExternalSnapshots(options = {}) {
+  const externalDir = resolveExternalSnapshotsDir(
+    options.homeDir,
+    options.externalDir,
+  );
+  const maxBytes =
+    typeof options.maxBytes === "number" &&
+    Number.isFinite(options.maxBytes) &&
+    options.maxBytes > 0
+      ? Math.floor(options.maxBytes)
+      : DEFAULT_MAX_EXTERNAL_SNAPSHOT_BYTES;
+
+  let dirStat;
+  try {
+    dirStat = lstatSync(externalDir);
+  } catch {
+    return [];
+  }
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    return [];
+  }
+
+  let entries;
+  try {
+    entries = readdirSync(externalDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  const results = [];
+  const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+
+  for (const entry of entries) {
+    if (!entry.name.endsWith(".json")) continue;
+    if (
+      entry.name.startsWith(".") ||
+      entry.name.startsWith(".tmp-") ||
+      entry.name.includes("/") ||
+      entry.name.includes("\\")
+    ) {
+      continue;
+    }
+
+    const filePath = join(externalDir, entry.name);
+    let fd;
+    try {
+      const lst = lstatSync(filePath);
+      if (lst.isSymbolicLink() || !lst.isFile()) continue;
+
+      fd = openSync(filePath, openFlags);
+      const st = fstatSync(fd);
+      if (!st.isFile() || st.size <= 0 || st.size > maxBytes) continue;
+
+      const raw = readFileSync(fd, "utf8");
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const stem = entry.name.slice(0, -".json".length);
+        results.push({
+          sourceKey: sanitizeId(stem, "external"),
+          payload: parsed,
+        });
+      }
+    } catch {
+      // Ignore transient/malformed external files cleanly.
+    } finally {
+      if (fd !== undefined) {
+        try {
+          closeSync(fd);
+        } catch {
+          // Ignore close errors.
+        }
+      }
+    }
+  }
+
+  return results;
 }
 
 /**

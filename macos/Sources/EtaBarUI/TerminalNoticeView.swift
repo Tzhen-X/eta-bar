@@ -55,6 +55,10 @@ public struct TerminalNoticeView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
 
+                if let envLabel = task.trimmedEnvironmentLabel {
+                    EnvironmentTagView(label: envLabel, compact: true)
+                }
+
                 Spacer(minLength: 4)
 
                 Text(task.relativeAgeLabel(relativeTo: referenceNow, language: language))
@@ -78,5 +82,36 @@ public struct TerminalNoticeView: View {
             isHovered = hovering
         }
         .accessibilityLabel("\(statusPrefix), \(task.title), \(task.relativeAgeLabel(relativeTo: referenceNow, language: language))")
+    }
+}
+
+/// Restrained Obsidian Ceramic device badge for remote/external tasks (`environmentLabel`).
+public struct EnvironmentTagView: View {
+    public let label: String
+    public let compact: Bool
+
+    public init(label: String, compact: Bool = false) {
+        self.label = label
+        self.compact = compact
+    }
+
+    public var body: some View {
+        Text(label)
+            .font(.system(size: compact ? 9.5 : 10, weight: .medium))
+            .foregroundStyle(DesignTokens.inkSecondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .padding(.horizontal, compact ? 4.5 : 5.5)
+            .padding(.vertical, compact ? 1 : 1.5)
+            .background(
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(Color.white.opacity(0.08))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.5)
+            )
+            .frame(maxWidth: compact ? 76 : 96)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

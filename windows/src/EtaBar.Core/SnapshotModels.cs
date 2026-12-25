@@ -222,6 +222,15 @@ public sealed record TaskSnapshot
     [JsonPropertyName("threadId")]
     public string? ThreadId { get; init; }
 
+    [JsonPropertyName("environmentId")]
+    public string? EnvironmentId { get; init; }
+
+    [JsonPropertyName("environmentLabel")]
+    public string? EnvironmentLabel { get; init; }
+
+    [JsonPropertyName("isRemote")]
+    public bool IsRemote { get; init; }
+
     [JsonIgnore]
     public int? ClampedPercent => SnapshotMath.ClampPercent(Percent);
 

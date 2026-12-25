@@ -36,10 +36,22 @@ public enum TaskFocusAction {
         let activateApp = activateApp ?? { activateRunningApp(matchingAnyOf: $0) }
         let launchApp = launchApp ?? { launchApplication(namedCandidates: $0) }
         // 1. If the task carries a T3 threadId (or came from T3), prefer jumping straight to that thread.
+        let dataDir = resolveT3DataDirectory(homeDirectory: homeDirectory)
+        let localEnvId = readT3EnvironmentId(dataDirectory: dataDir)
+        let explicitEnvId: String? = {
+            guard let raw = task.environmentId?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty else {
+                return nil
+            }
+            return raw
+        }()
+        let isRemoteTask = task.isRemote
+            || (explicitEnvId != nil && explicitEnvId != localEnvId)
+
         if let rawThreadId = task.threadId?.trimmingCharacters(in: .whitespacesAndNewlines),
            !rawThreadId.isEmpty {
-            let dataDir = resolveT3DataDirectory(homeDirectory: homeDirectory)
-            if let envId = readT3EnvironmentId(dataDirectory: dataDir) {
+            let targetEnvId: String? = isRemoteTask ? explicitEnvId : (explicitEnvId ?? localEnvId)
+            if let envId = targetEnvId {
                 switch preference {
                 case .auto:
                     if let deepLink = buildT3ThreadDeepLink(threadId: rawThreadId, environmentId: envId),
@@ -72,6 +84,11 @@ public enum TaskFocusAction {
                 }
             }
 
+            // Remote tasks must never fall through to activating unrelated local apps or opening local directories.
+            if isRemoteTask {
+                return false
+            }
+
             if preference != .localWeb {
                 if activateApp(["t3 code", "t3-code", "t3code"]) {
                     return true
@@ -80,6 +97,8 @@ public enum TaskFocusAction {
                     return true
                 }
             }
+        } else if isRemoteTask {
+            return false
         } else if task.source == .t3 || task.source == .merged {
             if preference != .localWeb {
                 if activateApp(["t3 code", "t3-code", "t3code"]) {
@@ -88,7 +107,7 @@ public enum TaskFocusAction {
                 if launchApp(["T3 Code (Beta)", "T3 Code"]) {
                     return true
                 }
-            } else if let origin = readT3LoopbackOrigin(dataDirectory: resolveT3DataDirectory(homeDirectory: homeDirectory)),
+            } else if let origin = readT3LoopbackOrigin(dataDirectory: dataDir),
                       openURL(origin) {
                 return true
             }

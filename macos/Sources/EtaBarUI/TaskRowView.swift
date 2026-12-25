@@ -95,6 +95,10 @@ public struct TaskRowView: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
 
+                        if let envLabel = task.trimmedEnvironmentLabel {
+                            EnvironmentTagView(label: envLabel)
+                        }
+
                         Spacer(minLength: 8)
 
                         if task.stalled {
@@ -214,6 +218,10 @@ public struct TaskRowView: View {
                                 .foregroundStyle(DesignTokens.inkPrimary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
+
+                            if let envLabel = task.trimmedEnvironmentLabel {
+                                EnvironmentTagView(label: envLabel)
+                            }
 
                             Spacer(minLength: 8)
 

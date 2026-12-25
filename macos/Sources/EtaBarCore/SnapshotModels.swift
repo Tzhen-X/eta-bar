@@ -202,6 +202,9 @@ public struct TaskSnapshot: Codable, Sendable, Equatable, Identifiable {
     public let planSteps: [PlanStepSnapshot]
     public let cwd: String?
     public let threadId: String?
+    public let environmentId: String?
+    public let environmentLabel: String?
+    public let isRemote: Bool
 
     public init(
         id: String,
@@ -223,7 +226,10 @@ public struct TaskSnapshot: Codable, Sendable, Equatable, Identifiable {
         subagents: [SubagentSnapshot] = [],
         planSteps: [PlanStepSnapshot] = [],
         cwd: String? = nil,
-        threadId: String? = nil
+        threadId: String? = nil,
+        environmentId: String? = nil,
+        environmentLabel: String? = nil,
+        isRemote: Bool = false
     ) {
         self.id = id
         self.source = source
@@ -245,6 +251,51 @@ public struct TaskSnapshot: Codable, Sendable, Equatable, Identifiable {
         self.planSteps = planSteps
         self.cwd = cwd
         self.threadId = threadId
+        self.environmentId = environmentId
+        self.environmentLabel = environmentLabel
+        self.isRemote = isRemote
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, source, title, agent, status, percent, percentSource, stage, eta
+        case stalled, stalledForMs, elapsedMs, startedAt, updatedAt
+        case needsAttention, seenByUser, subagents, planSteps, cwd, threadId
+        case environmentId, environmentLabel, isRemote
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.source = try c.decode(TaskSource.self, forKey: .source)
+        self.title = try c.decode(String.self, forKey: .title)
+        self.agent = try c.decode(String.self, forKey: .agent)
+        self.status = try c.decode(TaskStatus.self, forKey: .status)
+        self.percent = try c.decodeIfPresent(Double.self, forKey: .percent)
+        self.percentSource = try c.decode(PercentSource.self, forKey: .percentSource)
+        self.stage = try c.decodeIfPresent(String.self, forKey: .stage)
+        self.eta = try c.decode(EtaEstimate.self, forKey: .eta)
+        self.stalled = try c.decode(Bool.self, forKey: .stalled)
+        self.stalledForMs = try c.decode(Double.self, forKey: .stalledForMs)
+        self.elapsedMs = try c.decode(Double.self, forKey: .elapsedMs)
+        self.startedAt = try c.decode(String.self, forKey: .startedAt)
+        self.updatedAt = try c.decode(String.self, forKey: .updatedAt)
+        self.needsAttention = try c.decode(Bool.self, forKey: .needsAttention)
+        self.seenByUser = try c.decodeIfPresent(Bool.self, forKey: .seenByUser)
+        self.subagents = try c.decodeIfPresent([SubagentSnapshot].self, forKey: .subagents) ?? []
+        self.planSteps = try c.decodeIfPresent([PlanStepSnapshot].self, forKey: .planSteps) ?? []
+        self.cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
+        self.threadId = try c.decodeIfPresent(String.self, forKey: .threadId)
+        self.environmentId = try c.decodeIfPresent(String.self, forKey: .environmentId)
+        self.environmentLabel = try c.decodeIfPresent(String.self, forKey: .environmentLabel)
+        self.isRemote = try c.decodeIfPresent(Bool.self, forKey: .isRemote) ?? false
+    }
+
+    public var trimmedEnvironmentLabel: String? {
+        guard let raw = environmentLabel?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        return raw
     }
 
     public var clampedPercent: Int? {

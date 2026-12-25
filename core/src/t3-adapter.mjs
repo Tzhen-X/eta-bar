@@ -1,6 +1,6 @@
-import { existsSync } from "node:fs";
+import { constants as fsConstants, closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { sanitizeDisplayText } from "./store.mjs";
 
 const REQUIRED_V2_TABLES = [
@@ -63,6 +63,42 @@ export function resolveT3DatabasePath(options = {}) {
     return resolve(join(envDir.trim(), "statev2.sqlite"));
   }
   return resolve(join(homedir(), ".t3", "userdata", "statev2.sqlite"));
+}
+
+const SAFE_ENV_ID_RE = /^[A-Za-z0-9._:@-]{1,128}$/;
+
+/**
+ * Strictly read-only reader for T3 Code's `environment-id` file co-located with `statev2.sqlite`.
+ * Rejects symlinks and oversized or malformed tokens.
+ * @param {{ dbPath?: string, dataDir?: string }} [options]
+ * @returns {string | null}
+ */
+export function readT3EnvironmentId(options = {}) {
+  const dbPath = resolveT3DatabasePath(options);
+  const envIdPath = join(dirname(dbPath), "environment-id");
+  let fd;
+  try {
+    const lst = lstatSync(envIdPath);
+    if (lst.isSymbolicLink() || !lst.isFile()) return null;
+    const flags =
+      fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+    fd = openSync(envIdPath, flags);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size <= 0 || st.size > 512) return null;
+    const raw = readFileSync(fd, "utf8").trim();
+    if (!SAFE_ENV_ID_RE.test(raw)) return null;
+    return raw;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Ignore close errors.
+      }
+    }
+  }
 }
 
 function getColumnSet(db, tableName) {
@@ -211,18 +247,30 @@ function pickLatestIsoTimestamp(...values) {
  * @returns {Promise<{ projections: Array<object>, suppressedThreadIds: Set<string> }>}
  */
 export async function readT3State(options = {}) {
+  const environmentId = readT3EnvironmentId(options);
+
   // Always enforce the actual runtime gate so caller options cannot relax it.
   if (
     !supportsReadOnlySqlite(process.versions.node) ||
     (options.nodeVersion !== undefined &&
       !supportsReadOnlySqlite(options.nodeVersion))
   ) {
-    return { projections: [], suppressedThreadIds: new Set() };
+    return {
+      projections: [],
+      suppressedThreadIds: new Set(),
+      environmentId,
+      t3Status: "unavailable",
+    };
   }
 
   const dbPath = resolveT3DatabasePath(options);
   if (!existsSync(dbPath)) {
-    return { projections: [], suppressedThreadIds: new Set() };
+    return {
+      projections: [],
+      suppressedThreadIds: new Set(),
+      environmentId,
+      t3Status: "unavailable",
+    };
   }
 
   let DatabaseSync = options.DatabaseSync;
@@ -230,14 +278,24 @@ export async function readT3State(options = {}) {
     try {
       ({ DatabaseSync } = await import("node:sqlite"));
     } catch {
-      return { projections: [], suppressedThreadIds: new Set() };
+      return {
+        projections: [],
+        suppressedThreadIds: new Set(),
+        environmentId,
+        t3Status: "unavailable",
+      };
     }
   }
 
   let db;
   try {
     if (!supportsReadOnlySqlite(process.versions.node)) {
-      return { projections: [], suppressedThreadIds: new Set() };
+      return {
+        projections: [],
+        suppressedThreadIds: new Set(),
+        environmentId,
+        t3Status: "unavailable",
+      };
     }
     db = new DatabaseSync(dbPath, { readOnly: true });
     const busyTimeoutMs =
@@ -268,13 +326,23 @@ export async function readT3State(options = {}) {
     const presentTables = new Set(tableRows.map((row) => String(row.name)));
     for (const required of REQUIRED_V2_TABLES) {
       if (!presentTables.has(required)) {
-        return { projections: [], suppressedThreadIds: new Set() };
+        return {
+          projections: [],
+          suppressedThreadIds: new Set(),
+          environmentId,
+          t3Status: "unavailable",
+        };
       }
     }
     const hasV2Threads = presentTables.has("orchestration_v2_projection_threads");
     const hasLegacyThreads = presentTables.has("projection_threads");
     if (!hasV2Threads && !hasLegacyThreads) {
-      return { projections: [], suppressedThreadIds: new Set() };
+      return {
+        projections: [],
+        suppressedThreadIds: new Set(),
+        environmentId,
+        t3Status: "unavailable",
+      };
     }
 
     const runCols = getColumnSet(db, "orchestration_v2_projection_runs");
@@ -293,7 +361,12 @@ export async function readT3State(options = {}) {
       !runCols.has("thread_id") ||
       !runCols.has("status")
     ) {
-      return { projections: [], suppressedThreadIds: new Set() };
+      return {
+        projections: [],
+        suppressedThreadIds: new Set(),
+        environmentId,
+        t3Status: "unavailable",
+      };
     }
 
     const nonEmptyStr = (value) =>
@@ -862,11 +935,18 @@ export async function readT3State(options = {}) {
       });
     }
 
-    return { projections, suppressedThreadIds };
+    return {
+      projections,
+      suppressedThreadIds,
+      environmentId,
+      t3Status: "ok",
+    };
   } catch (err) {
     return {
       projections: [],
       suppressedThreadIds: new Set(),
+      environmentId,
+      t3Status: "transient_error",
       transientError: true,
       error: err instanceof Error ? err.message : String(err),
     };

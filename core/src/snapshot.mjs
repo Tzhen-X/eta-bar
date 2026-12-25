@@ -3,12 +3,305 @@ import {
   DEFAULT_STALL_THRESHOLD_MS,
   evaluateTaskEta,
 } from "./eta-engine.mjs";
-import { isValidDateMs, listSessions, sanitizeDisplayText } from "./store.mjs";
+import {
+  isValidDateMs,
+  listExternalSnapshots,
+  listSessions,
+  sanitizeDisplayText,
+  sanitizeId,
+} from "./store.mjs";
 import { readT3State } from "./t3-adapter.mjs";
 
 export const DEFAULT_TERMINAL_RETENTION_MS = 15 * 60 * 1000;
+export const DEFAULT_EXTERNAL_TTL_MS = 30_000;
+export const MIN_EXTERNAL_TTL_MS = 5_000;
+export const MAX_EXTERNAL_TTL_MS = 300_000;
+export const MAX_EXTERNAL_FUTURE_SKEW_MS = 60_000;
 
 const TERMINAL_STATUSES = new Set(["done", "failed", "interrupted"]);
+const VALID_TASK_STATUSES = new Set([
+  "working",
+  "waiting_user",
+  "waiting_background",
+  "done",
+  "failed",
+  "interrupted",
+]);
+const VALID_TASK_SOURCES = new Set(["mcp", "t3", "merged", "unknown"]);
+const VALID_PERCENT_SOURCES = new Set(["mcp", "plan", "none"]);
+const VALID_ETA_CONFIDENCES = new Set([
+  "low",
+  "medium",
+  "stalled",
+  "indeterminate",
+]);
+const SAFE_ENV_ID_RE = /^[A-Za-z0-9._:@-]{1,128}$/;
+
+function sanitizeEnvironmentId(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return SAFE_ENV_ID_RE.test(trimmed) ? trimmed : null;
+}
+
+function sanitizeExternalSubagent(sub) {
+  if (!sub || typeof sub !== "object" || Array.isArray(sub)) return null;
+  const rawId = typeof sub.id === "string" ? sub.id.trim() : "";
+  if (!rawId) return null;
+  const status = VALID_TASK_STATUSES.has(sub.status) ? sub.status : "working";
+  const percent =
+    typeof sub.percent === "number" && Number.isFinite(sub.percent)
+      ? Math.max(0, Math.min(100, Math.round(sub.percent)))
+      : null;
+  const etaLabel =
+    typeof sub.etaLabel === "string"
+      ? sanitizeDisplayText(sub.etaLabel, 32) || null
+      : null;
+  const startedAt =
+    typeof sub.startedAt === "string" && isValidDateMs(Date.parse(sub.startedAt))
+      ? sub.startedAt
+      : null;
+  const updatedAt =
+    typeof sub.updatedAt === "string" && isValidDateMs(Date.parse(sub.updatedAt))
+      ? sub.updatedAt
+      : null;
+  return {
+    id: rawId.slice(0, 256),
+    title:
+      sanitizeDisplayText(sub.title ?? rawId, 80) ||
+      sanitizeDisplayText(rawId, 80) ||
+      "subagent",
+    agent: sanitizeDisplayText(sub.agent ?? "subagent", 48) || "subagent",
+    status,
+    percent,
+    etaLabel,
+    startedAt,
+    updatedAt,
+  };
+}
+
+function sanitizeExternalPlanStep(step, index) {
+  if (!step || typeof step !== "object" || Array.isArray(step)) return null;
+  const id = String(step.id ?? index).slice(0, 128);
+  const text = sanitizeDisplayText(step.text ?? "", 120);
+  const status =
+    typeof step.status === "string"
+      ? sanitizeDisplayText(step.status, 32) || "pending"
+      : "pending";
+  const durationMs =
+    typeof step.durationMs === "number" &&
+    Number.isFinite(step.durationMs) &&
+    step.durationMs >= 0
+      ? step.durationMs
+      : null;
+  return { id, text, status, durationMs };
+}
+
+/**
+ * Validate and normalize already-evaluated external snapshot envelopes without re-running `eta-engine`.
+ * Uses remote-clock delta + local cache age so cross-machine clock skew never prematurely drops unread items.
+ */
+function importExternalTasks(envelopes, { nowMs, terminalRetentionMs }) {
+  const imported = [];
+  const seenIds = new Set();
+
+  for (const entry of envelopes) {
+    const payload = entry?.payload;
+    if (!payload || typeof payload !== "object") continue;
+    if (payload.schemaVersion !== 1 || !Array.isArray(payload.tasks)) continue;
+
+    // Require a valid local-receipt `fetchedAt` (falling back to `generatedAt` only if absent).
+    const fetchedRaw =
+      typeof payload.fetchedAt === "string"
+        ? payload.fetchedAt
+        : payload.generatedAt;
+    const fetchedMs =
+      typeof fetchedRaw === "string" ? Date.parse(fetchedRaw) : Number.NaN;
+    if (!isValidDateMs(fetchedMs)) continue;
+    if (fetchedMs > nowMs + MAX_EXTERNAL_FUTURE_SKEW_MS) continue;
+
+    const rawTtl =
+      typeof payload.ttlMs === "number" && Number.isFinite(payload.ttlMs)
+        ? payload.ttlMs
+        : DEFAULT_EXTERNAL_TTL_MS;
+    const ttlMs = Math.min(
+      MAX_EXTERNAL_TTL_MS,
+      Math.max(MIN_EXTERNAL_TTL_MS, rawTtl),
+    );
+    const cacheAgeMs = Math.max(0, nowMs - fetchedMs);
+    if (cacheAgeMs > ttlMs) continue;
+
+    const remoteGeneratedMs =
+      typeof payload.generatedAt === "string" &&
+      isValidDateMs(Date.parse(payload.generatedAt))
+        ? Date.parse(payload.generatedAt)
+        : fetchedMs;
+
+    const safeSourceKey = sanitizeId(entry.sourceKey, "external");
+    const envelopeEnvId = sanitizeEnvironmentId(payload.environmentId);
+    const envelopeEnvLabel =
+      typeof payload.environmentLabel === "string"
+        ? sanitizeDisplayText(payload.environmentLabel, 32) || null
+        : null;
+
+    for (const rawTask of payload.tasks) {
+      if (!rawTask || typeof rawTask !== "object" || Array.isArray(rawTask)) {
+        continue;
+      }
+      const rawId = typeof rawTask.id === "string" ? rawTask.id.trim() : "";
+      if (!rawId) continue;
+      if (!VALID_TASK_STATUSES.has(rawTask.status)) continue;
+      if (!rawTask.eta || typeof rawTask.eta !== "object") continue;
+
+      const status = rawTask.status;
+      const seenByUser =
+        typeof rawTask.seenByUser === "boolean" ? rawTask.seenByUser : null;
+
+      const remoteUpdatedMs =
+        typeof rawTask.updatedAt === "string" &&
+        isValidDateMs(Date.parse(rawTask.updatedAt))
+          ? Date.parse(rawTask.updatedAt)
+          : remoteGeneratedMs;
+      const remoteStartedMs =
+        typeof rawTask.startedAt === "string" &&
+        isValidDateMs(Date.parse(rawTask.startedAt))
+          ? Date.parse(rawTask.startedAt)
+          : remoteUpdatedMs;
+
+      // Clock-skew-safe retention: remote age at generation time + local cache elapsed time.
+      const remoteAgeMs = Math.max(0, remoteGeneratedMs - remoteUpdatedMs);
+      const effectiveAgeMs = remoteAgeMs + cacheAgeMs;
+      if (TERMINAL_STATUSES.has(status)) {
+        if (seenByUser === true) continue;
+        if (effectiveAgeMs > terminalRetentionMs) continue;
+      }
+
+      const namespacedId = `ext:${safeSourceKey}:${rawId}`.slice(0, 256);
+      if (seenIds.has(namespacedId)) continue;
+      seenIds.add(namespacedId);
+
+      const source = VALID_TASK_SOURCES.has(rawTask.source)
+        ? rawTask.source
+        : "t3";
+      const percent =
+        typeof rawTask.percent === "number" && Number.isFinite(rawTask.percent)
+          ? Math.max(0, Math.min(100, Math.round(rawTask.percent)))
+          : null;
+      const percentSource = VALID_PERCENT_SOURCES.has(rawTask.percentSource)
+        ? rawTask.percentSource
+        : "none";
+
+      const etaConfidence = VALID_ETA_CONFIDENCES.has(rawTask.eta.confidence)
+        ? rawTask.eta.confidence
+        : "indeterminate";
+      const etaLabel =
+        sanitizeDisplayText(rawTask.eta.label ?? "estimating", 32) ||
+        "estimating";
+      const etaMin =
+        typeof rawTask.eta.minMinutes === "number" &&
+        Number.isFinite(rawTask.eta.minMinutes) &&
+        rawTask.eta.minMinutes >= 0
+          ? rawTask.eta.minMinutes
+          : null;
+      const etaMax =
+        typeof rawTask.eta.maxMinutes === "number" &&
+        Number.isFinite(rawTask.eta.maxMinutes) &&
+        rawTask.eta.maxMinutes >= 0
+          ? rawTask.eta.maxMinutes
+          : null;
+
+      const baseStalledForMs =
+        typeof rawTask.stalledForMs === "number" &&
+        Number.isFinite(rawTask.stalledForMs) &&
+        rawTask.stalledForMs >= 0
+          ? rawTask.stalledForMs
+          : 0;
+      const baseElapsedMs =
+        typeof rawTask.elapsedMs === "number" &&
+        Number.isFinite(rawTask.elapsedMs) &&
+        rawTask.elapsedMs >= 0
+          ? rawTask.elapsedMs
+          : Math.max(0, remoteGeneratedMs - remoteStartedMs);
+
+      const isActive = !TERMINAL_STATUSES.has(status);
+      const adjustedElapsedMs = isActive
+        ? baseElapsedMs + cacheAgeMs
+        : baseElapsedMs;
+      const adjustedStalledForMs =
+        status === "working" ? baseStalledForMs + cacheAgeMs : 0;
+
+      // Express updatedAt/startedAt on local clock using skew-free age deltas so UI relative age matches.
+      const normalizedUpdatedIso = new Date(
+        Math.max(0, nowMs - effectiveAgeMs),
+      ).toISOString();
+      const normalizedStartedIso = new Date(
+        Math.max(0, nowMs - adjustedElapsedMs),
+      ).toISOString();
+
+      const subagents = Array.isArray(rawTask.subagents)
+        ? rawTask.subagents.map(sanitizeExternalSubagent).filter(Boolean)
+        : [];
+      const planSteps = Array.isArray(rawTask.planSteps)
+        ? rawTask.planSteps
+            .map((step, index) => sanitizeExternalPlanStep(step, index))
+            .filter(Boolean)
+        : [];
+
+      const taskEnvId =
+        sanitizeEnvironmentId(rawTask.environmentId) ?? envelopeEnvId;
+      const taskEnvLabel =
+        (typeof rawTask.environmentLabel === "string"
+          ? sanitizeDisplayText(rawTask.environmentLabel, 32) || null
+          : null) ?? envelopeEnvLabel;
+
+      const cleanThreadId =
+        typeof rawTask.threadId === "string" &&
+        rawTask.threadId.trim().length > 0
+          ? rawTask.threadId.trim().slice(0, 512)
+          : null;
+
+      imported.push({
+        id: namespacedId,
+        source,
+        title:
+          sanitizeDisplayText(rawTask.title ?? rawId, 80) ||
+          sanitizeDisplayText(rawId, 80) ||
+          "Untitled task",
+        agent: sanitizeDisplayText(rawTask.agent ?? "t3", 48) || "t3",
+        status,
+        percent,
+        percentSource,
+        stage:
+          typeof rawTask.stage === "string"
+            ? sanitizeDisplayText(rawTask.stage, 48) || null
+            : null,
+        eta: {
+          label: etaLabel,
+          minMinutes: etaMin,
+          maxMinutes: etaMax,
+          confidence: etaConfidence,
+          scopeExpanded: Boolean(rawTask.eta.scopeExpanded),
+        },
+        stalled: status === "working" && Boolean(rawTask.stalled),
+        stalledForMs: adjustedStalledForMs,
+        elapsedMs: adjustedElapsedMs,
+        startedAt: normalizedStartedIso,
+        updatedAt: normalizedUpdatedIso,
+        needsAttention: Boolean(rawTask.needsAttention),
+        seenByUser,
+        subagents,
+        planSteps,
+        // Never leak remote filesystem paths into local directory-open fallbacks.
+        cwd: null,
+        threadId: cleanThreadId,
+        environmentId: taskEnvId,
+        environmentLabel: taskEnvLabel,
+        isRemote: true,
+      });
+    }
+  }
+
+  return imported;
+}
 
 function parseMs(value, fallback = 0) {
   if (isValidDateMs(value)) return value;
@@ -220,14 +513,25 @@ export async function buildSnapshot(options = {}) {
       ? options.terminalRetentionMs
       : DEFAULT_TERMINAL_RETENTION_MS;
 
+  const includeExternal = options.includeExternal !== false;
   const readT3StateFn = options.readT3State ?? readT3State;
-  const [sessions, rawT3State] = await Promise.all([
+  const listExternalSnapshotsFn =
+    options.listExternalSnapshots ?? listExternalSnapshots;
+  const [sessions, rawT3State, externalEnvelopes] = await Promise.all([
     Promise.resolve(listSessions({ homeDir: options.homeDir })),
     readT3StateFn({
       dbPath: options.dbPath,
       dataDir: options.dataDir,
       busyTimeoutMs: options.busyTimeoutMs,
     }),
+    includeExternal
+      ? Promise.resolve(
+          listExternalSnapshotsFn({
+            homeDir: options.homeDir,
+            externalDir: options.externalDir,
+          }),
+        )
+      : Promise.resolve([]),
   ]);
 
   let t3State = rawT3State;
@@ -345,14 +649,20 @@ export async function buildSnapshot(options = {}) {
     });
   }
 
-  const evaluated = rawTasks
+  const evaluatedLocal = rawTasks
     .map((task) => {
       try {
-        return evaluateTaskEta(task, {
+        const result = evaluateTaskEta(task, {
           nowMs,
           stallThresholdMs,
           attentionWindowMs,
         });
+        return {
+          ...result,
+          environmentId: null,
+          environmentLabel: null,
+          isRemote: false,
+        };
       } catch {
         return null;
       }
@@ -364,6 +674,12 @@ export async function buildSnapshot(options = {}) {
       const ageMs = Math.max(0, nowMs - parseMs(task.updatedAt, nowMs));
       return ageMs <= terminalRetentionMs;
     });
+
+  const externalTasks = includeExternal
+    ? importExternalTasks(externalEnvelopes, { nowMs, terminalRetentionMs })
+    : [];
+
+  const evaluated = [...evaluatedLocal, ...externalTasks];
 
   function urgencyRank(task) {
     if (task.status === "waiting_user") return 0;
@@ -419,11 +735,22 @@ export async function buildSnapshot(options = {}) {
     return a.id.localeCompare(b.id);
   });
 
-  return {
+  const snapshot = {
     schemaVersion: 1,
     generatedAt: new Date(nowMs).toISOString(),
     tasks: evaluated,
   };
+
+  if (options.includeMeta === true) {
+    snapshot.meta = {
+      t3Status:
+        rawT3State?.t3Status ??
+        (rawT3State?.transientError ? "transient_error" : "ok"),
+      environmentId: sanitizeEnvironmentId(rawT3State?.environmentId),
+    };
+  }
+
+  return snapshot;
 }
 
 /**

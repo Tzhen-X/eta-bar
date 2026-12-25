@@ -1215,3 +1215,255 @@ test("buildSnapshot keeps merged MCP-terminal task active when T3 reports live w
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("buildSnapshot imports fresh external snapshots without double-eval, handles clock skew, and enforces symlink/size/TTL guards", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "eta-bar-snap-external-"));
+  const externalDir = join(dir, "state", "external");
+  mkdirSync(externalDir, { recursive: true });
+  const nowMs = Date.parse("2026-12-25T18:00:00.000Z");
+
+  try {
+    // Simulate remote host whose clock is 2 minutes behind Mac (`generatedAt` = 17:58:00Z).
+    // Task 1: stalled working task (must NOT lose stalled=true or stalledForMs via double-eval).
+    // Task 2: unread done task completed 14m before remote generatedAt (16m before Mac nowMs -> must stay visible!).
+    // Task 3: already-viewed done task (`seenByUser: true` -> must be dropped).
+    // Task 4: malformed task (invalid status -> must be dropped without breaking siblings).
+    writeFileSync(
+      join(externalDir, "remote-box.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        generatedAt: "2026-12-25T17:58:00.000Z",
+        fetchedAt: "2026-12-25T17:59:55.000Z",
+        ttlMs: 30_000,
+        environmentId: "remote-env-1",
+        environmentLabel: "remote-box",
+        tasks: [
+          {
+            id: "t3-stalled",
+            source: "t3",
+            title: "stalled-remote-job",
+            agent: "codex",
+            status: "working",
+            percent: 40,
+            percentSource: "plan",
+            stage: "Compiling",
+            eta: {
+              label: "stalled",
+              minMinutes: null,
+              maxMinutes: null,
+              confidence: "stalled",
+              scopeExpanded: false,
+            },
+            stalled: true,
+            stalledForMs: 360_000,
+            elapsedMs: 420_000,
+            startedAt: "2026-12-25T17:51:00.000Z",
+            updatedAt: "2026-12-25T17:52:00.000Z",
+            needsAttention: true,
+            seenByUser: null,
+            subagents: [],
+            planSteps: [],
+            cwd: "/remote/secret/workspace",
+            threadId: "thread-remote-stalled",
+          },
+          {
+            id: "t3-unread-14m",
+            source: "t3",
+            title: "unread-14m-done",
+            agent: "antigravity",
+            status: "done",
+            percent: 100,
+            percentSource: "none",
+            stage: "Completed",
+            eta: {
+              label: "done",
+              minMinutes: null,
+              maxMinutes: null,
+              confidence: "indeterminate",
+              scopeExpanded: false,
+            },
+            stalled: false,
+            stalledForMs: 0,
+            elapsedMs: 60_000,
+            startedAt: "2026-12-25T17:43:00.000Z",
+            updatedAt: "2026-12-25T17:44:00.000Z",
+            needsAttention: true,
+            seenByUser: false,
+            subagents: [],
+            planSteps: [],
+            cwd: "/remote/other",
+            threadId: "thread-remote-done",
+          },
+          {
+            id: "t3-read-done",
+            source: "t3",
+            title: "already-read-done",
+            agent: "codex",
+            status: "done",
+            percent: 100,
+            percentSource: "none",
+            stage: "Completed",
+            eta: {
+              label: "done",
+              minMinutes: null,
+              maxMinutes: null,
+              confidence: "indeterminate",
+              scopeExpanded: false,
+            },
+            stalled: false,
+            stalledForMs: 0,
+            elapsedMs: 30_000,
+            startedAt: "2026-12-25T17:57:00.000Z",
+            updatedAt: "2026-12-25T17:57:30.000Z",
+            needsAttention: false,
+            seenByUser: true,
+            subagents: [],
+            planSteps: [],
+            cwd: null,
+            threadId: "thread-remote-read",
+          },
+          {
+            id: "t3-broken",
+            source: "t3",
+            title: "broken-status",
+            status: "not_a_real_status",
+            eta: { label: "estimating", confidence: "indeterminate" },
+          },
+        ],
+      }),
+    );
+
+    // Expired external file must be ignored.
+    writeFileSync(
+      join(externalDir, "stale-box.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        generatedAt: "2026-12-25T17:58:00.000Z",
+        fetchedAt: "2026-12-25T17:58:00.000Z",
+        ttlMs: 30_000,
+        environmentId: "remote-env-stale",
+        environmentLabel: "stale-box",
+        tasks: [
+          {
+            id: "t3-expired",
+            source: "t3",
+            title: "expired-task",
+            agent: "codex",
+            status: "working",
+            percent: null,
+            percentSource: "none",
+            stage: null,
+            eta: { label: "estimating", confidence: "indeterminate", scopeExpanded: false },
+            stalled: false,
+            stalledForMs: 0,
+            elapsedMs: 10_000,
+            startedAt: "2026-12-25T17:57:50.000Z",
+            updatedAt: "2026-12-25T17:58:00.000Z",
+            needsAttention: false,
+            seenByUser: null,
+            subagents: [],
+            planSteps: [],
+            cwd: null,
+            threadId: "thread-expired",
+          },
+        ],
+      }),
+    );
+
+    // Future fetchedAt (>60s ahead) must be rejected.
+    writeFileSync(
+      join(externalDir, "future-box.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        generatedAt: "2026-12-25T18:05:00.000Z",
+        fetchedAt: "2026-12-25T18:05:00.000Z",
+        ttlMs: 30_000,
+        environmentId: "remote-env-future",
+        environmentLabel: "future-box",
+        tasks: [
+          {
+            id: "t3-future",
+            source: "t3",
+            title: "future-task",
+            agent: "codex",
+            status: "working",
+            percent: null,
+            percentSource: "none",
+            stage: null,
+            eta: { label: "estimating", confidence: "indeterminate", scopeExpanded: false },
+            stalled: false,
+            stalledForMs: 0,
+            elapsedMs: 10_000,
+            startedAt: "2026-12-25T18:04:50.000Z",
+            updatedAt: "2026-12-25T18:05:00.000Z",
+            needsAttention: false,
+            seenByUser: null,
+            subagents: [],
+            planSteps: [],
+            cwd: null,
+            threadId: "thread-future",
+          },
+        ],
+      }),
+    );
+
+    // Symlinked external JSON must be ignored.
+    const outsideTarget = join(dir, "outside.json");
+    writeFileSync(outsideTarget, readFileSync(join(externalDir, "remote-box.json")));
+    symlinkSync(outsideTarget, join(externalDir, "linked-box.json"));
+
+    const snapshot = await buildSnapshot({
+      homeDir: dir,
+      nowMs,
+      readT3State: async () => ({
+        projections: [],
+        suppressedThreadIds: new Set(),
+        environmentId: "local-env-1",
+        t3Status: "ok",
+      }),
+    });
+
+    assert.equal(snapshot.tasks.length, 2);
+    const byId = new Map(snapshot.tasks.map((task) => [task.id, task]));
+
+    const stalledTask = byId.get("ext:remote-box:t3-stalled");
+    assert.ok(stalledTask);
+    assert.equal(stalledTask.stalled, true);
+    assert.equal(stalledTask.stalledForMs, 365_000);
+    assert.equal(stalledTask.needsAttention, true);
+    assert.equal(stalledTask.seenByUser, null);
+    assert.equal(stalledTask.cwd, null);
+    assert.equal(stalledTask.environmentId, "remote-env-1");
+    assert.equal(stalledTask.environmentLabel, "remote-box");
+    assert.equal(stalledTask.isRemote, true);
+
+    const unreadTask = byId.get("ext:remote-box:t3-unread-14m");
+    assert.ok(unreadTask, "Clock-skewed 14m unread remote completion must not be dropped early");
+    assert.equal(unreadTask.seenByUser, false);
+    assert.equal(unreadTask.needsAttention, true);
+    assert.equal(unreadTask.cwd, null);
+    assert.equal(unreadTask.isRemote, true);
+
+    // `--no-external` equivalent must suppress all external tasks and `--include-meta` exposes read health.
+    const metaOnly = await buildSnapshot({
+      homeDir: dir,
+      nowMs,
+      includeExternal: false,
+      includeMeta: true,
+      readT3State: async () => ({
+        projections: [],
+        suppressedThreadIds: new Set(),
+        environmentId: "local-env-1",
+        t3Status: "transient_error",
+        transientError: true,
+      }),
+    });
+    assert.equal(metaOnly.tasks.length, 0);
+    assert.deepEqual(metaOnly.meta, {
+      t3Status: "transient_error",
+      environmentId: "local-env-1",
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

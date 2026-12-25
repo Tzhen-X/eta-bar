@@ -331,11 +331,17 @@ public struct CompactFloatingPillView: View {
             StatusDotView(color: dotColor, size: 7, glowRadius: 4)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(task.title)
-                    .font(DesignTokens.compactTitleFont)
-                    .foregroundStyle(DesignTokens.inkPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                HStack(spacing: 5) {
+                    Text(task.title)
+                        .font(DesignTokens.compactTitleFont)
+                        .foregroundStyle(DesignTokens.inkPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    if let envLabel = task.trimmedEnvironmentLabel {
+                        EnvironmentTagView(label: envLabel, compact: true)
+                    }
+                }
 
                 CeramicProgressBar(
                     percent: task.status == .waitingUser ? (task.clampedPercent ?? 100) : task.clampedPercent,

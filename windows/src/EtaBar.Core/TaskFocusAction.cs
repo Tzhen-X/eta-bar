@@ -36,14 +36,21 @@ public static class TaskFocusAction
         var reparsePointProbe = isReparsePoint ?? DefaultIsReparsePoint;
 
         // 1. If the task carries a T3 threadId (or came from T3), prefer jumping straight to that thread.
+        var dataDir = string.IsNullOrWhiteSpace(t3DataDirectory)
+            ? ResolveT3DataDirectory()
+            : t3DataDirectory;
+        var localEnvId = ReadT3EnvironmentId(dataDir);
+        var explicitEnvId = string.IsNullOrWhiteSpace(task.EnvironmentId)
+            ? null
+            : task.EnvironmentId.Trim();
+        var isRemoteTask = task.IsRemote ||
+            (explicitEnvId is not null && !string.Equals(explicitEnvId, localEnvId, StringComparison.Ordinal));
+
         var rawThreadId = task.ThreadId?.Trim();
         if (!string.IsNullOrEmpty(rawThreadId))
         {
-            var dataDir = string.IsNullOrWhiteSpace(t3DataDirectory)
-                ? ResolveT3DataDirectory()
-                : t3DataDirectory;
-
-            if (ReadT3EnvironmentId(dataDir) is string envId)
+            var targetEnvId = isRemoteTask ? explicitEnvId : (explicitEnvId ?? localEnvId);
+            if (targetEnvId is string envId)
             {
                 switch (preference)
                 {
@@ -88,19 +95,25 @@ public static class TaskFocusAction
                 }
             }
 
+            if (isRemoteTask)
+            {
+                return false;
+            }
+
             if (preference != OpenTargetPreference.LocalWeb &&
                 processActivator(new[] { "t3 code", "t3-code", "t3code" }))
             {
                 return true;
             }
         }
+        else if (isRemoteTask)
+        {
+            return false;
+        }
         else if (task.Source is TaskSource.T3 or TaskSource.Merged)
         {
             if (preference == OpenTargetPreference.LocalWeb)
             {
-                var dataDir = string.IsNullOrWhiteSpace(t3DataDirectory)
-                    ? ResolveT3DataDirectory()
-                    : t3DataDirectory;
                 if (ReadT3LoopbackOrigin(dataDir) is Uri origin && urlOpener(origin))
                 {
                     return true;
